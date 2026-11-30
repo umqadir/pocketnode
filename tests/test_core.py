@@ -457,6 +457,26 @@ def test_cancelled_duplicates_leave_every_phone_slot_working(ex):
     assert time.time() - t0 < 4.0, "all phone slots ran at once"
 
 
+def test_temporary_directory_inside_a_task(ex):
+    # shutil.rmtree removes entries by name relative to an open directory (dir_fd);
+    # those names aren't relative to the working directory, so they aren't the Mac's.
+    def scratch_work():
+        import os
+        import shutil
+        import tempfile
+        import numpy  # noqa: F401 - an extension module: the task runs in the main interpreter
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "a", "b"))
+            with open(os.path.join(d, "a", "b", "x.txt"), "w") as f:
+                f.write("hello")
+            n = len(os.listdir(os.path.join(d, "a", "b")))
+            shutil.rmtree(os.path.join(d, "a"))
+            left = os.listdir(d)
+        return n, left, os.path.exists(d)
+
+    assert ex.on("phone").submit(scratch_work).result(timeout=30) == (1, [], False)
+
+
 def test_native_library_loaded_by_path_runs_in_the_main_interpreter(ex):
     # torch loads a library with ctypes before its first extension module; a task
     # that only reaches it through __import__("torch") starts in a subinterpreter.

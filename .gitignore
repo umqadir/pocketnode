@@ -7,3 +7,4 @@ scratch_*.py
 .DS_Store
 .claude/
 CLAUDE.md
+benchmarks/*.json

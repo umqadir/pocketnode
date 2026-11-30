@@ -93,9 +93,24 @@ def _caller_is_user() -> bool:
     return False
 
 
-def _check(file, writing: bool, op: str):
+def _under(dir_fd, path):
+    """`path` as given with dir_fd=: it is relative to that open directory, not to the
+    working directory (shutil.rmtree works this way). None if the directory can't be named."""
+    try:
+        import fcntl
+        base = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
+        return os.path.join(os.fsdecode(base), os.fsdecode(os.fspath(path))) if base else None
+    except Exception:  # noqa: BLE001 - no F_GETPATH here, or not a path
+        return None
+
+
+def _check(file, writing: bool, op: str, dir_fd=None):
     if _roots is None or isinstance(file, int) or not in_task() or getattr(_local, "checking", False):
         return
+    if dir_fd is not None:
+        file = _under(dir_fd, file)
+        if file is None:
+            return
     _local.checking = True  # realpath() below calls the patched os.lstat
     try:
         _check_path(file, writing, op)
@@ -148,7 +163,7 @@ def install(roots: list[str], scratch: str, phone_dirs: tuple[str, ...] = ()) ->
     real_os_open = os.open
 
     def os_open(path, flags, *a, **k):
-        _check(path, bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)), "os.open")
+        _check(path, bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)), "os.open", k.get("dir_fd"))
         return real_os_open(path, flags, *a, **k)
 
     os.open = os_open
@@ -162,7 +177,7 @@ def install(roots: list[str], scratch: str, phone_dirs: tuple[str, ...] = ()) ->
 
         def wrap(real=real, name=name, writing=writing):
             def f(path=".", *a, **k):
-                _check(path, writing, f"os.{name}")
+                _check(path, writing, f"os.{name}", k.get("dir_fd", k.get("src_dir_fd")))
                 return real(path, *a, **k)
             f.__name__ = name
             return f

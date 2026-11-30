@@ -291,7 +291,7 @@ Device facts read from this Mac: the phone is iPhone19,2 on **iOS 27.2** (24B119
 - [M] Once during the session the app was running but refused every connection until it was restarted. The listener loop called `accept()` with no error handling, and a client that connects and resets immediately makes `accept()` fail (the Wi-Fi test had just ended that way), which would end the loop for good. Not reproduced on purpose. The loop now survives accept errors, the app restarts its listener if it ever returns, and the Mac starts the app afresh when two launches haven't made it answer.
 
 ### Not done on the device
-- Sustained heat: the 10-minute load run was skipped to free the phone. The scheduler reacts to the reported thermal state, but how quickly the phone throttles is unmeasured.
+- Sustained heat: skipped that day; measured on Nov 29 (below).
 - A USB 3 cable. All USB numbers above are from a 480 Mb/s cable.
 
 ## App Store edition: feasibility — Nov 24, 2026
@@ -414,3 +414,29 @@ The sideloaded app runs whatever its Mac sends, silently. That is the one thing 
 - [M] Streaming from the kept object: 40 items in order, the first after 0.23 s and the last after 0.37 s. A 100,000-step stream abandoned after its sixth item was closed in 0.04 s.
 - [M] App restart: a 64 MB array sent once (2.5 s) was on disk afterwards. The restarted app reported 9 cached buffers, and the same task then sent nothing and answered in 0.12 s. The kept object was rebuilt on the first call after the restart and answered in 1.4 s, with its call counter back at 1.
 - [M] One device-only failure, fixed. A task whose only reference to torch is `__import__("torch")` looks pure and starts in a subinterpreter. torch loads `libtorch_global_deps` with ctypes before it imports its first extension module, the path redirect for that load exists only in the main interpreter, and the task failed with an `OSError` where an extension import would have moved it to the main interpreter. A ctypes load of a library outside the system directories now moves the task there too. After the fix the same task returned torch 2.11.0, and a pure task still ran in a subinterpreter.
+
+## Speed with the Mac idle, and sustained heat — Nov 29, 2026 (iPhone 18 Pro, M4 MacBook Air with 10 cores)
+
+[M] = measured with both machines idle (Mac load average 2 to 3), over USB. Two runs; ranges cover both. The second run started ten minutes after the heat test, with the phone still warm. Scripts: `benchmarks/workloads.py` and `benchmarks/everyday.py`.
+
+### One core and the GPU, phone against Mac
+- [M] Pure-Python loop on one core: phone 33.8–38.2 M iterations/s, Mac 33.3–34.3.
+- [M] numpy matrix multiply through Accelerate: float32 phone 1,925–2,115 GFLOPS, Mac 1,674–1,703; float64 phone 490–522, Mac 442–444.
+- [M] MLX half-precision matmul on the GPU: phone 5.3–6.3 TFLOPS at 1024² and 9.9–10.2 at 4096²; Mac 2.0–2.2 and 3.1–3.2. About three times the Mac.
+- [M] PyTorch small conv net, batch of 64, training step: on the GPU the phone takes 20.1 ms and the Mac 12.6 ms; on the CPU the phone takes 71 ms and the Mac 114 ms.
+
+### Jobs on the Mac alone and on the Mac plus the phone (same results in every case)
+- [M] Grid search, 60 random-forest fits: 27.2–27.6 s alone, 20.7–22.6 s with the phone (18–24 fits on the phone).
+- [M] Monte Carlo, 96 walks: 0.30–0.33 s alone, 0.24–0.25 s with the phone.
+- [M] Fuzzy-matching 6,000 names: 4.7–4.8 s alone, 3.3–4.1 s with the phone. Bootstrap of a median, 600 resamples: 0.45–0.47 s alone, 0.33–0.37 s with the phone.
+- [M] pandas jobs on large tables gained nothing: per-customer features over 6 million rows 4.3–4.6 s alone and 4.4–5.2 s with the phone (0–4 of about 30 tasks on the phone); a model per store 0.76 s both ways; cleaning 2 million strings 0.59 s alone, 0.63–0.69 s with the phone.
+- [M] Ten-fold cross-validation with ten tasks: all ten ran on the Mac's ten cores, so the phone had nothing to take.
+- [M] Against the plain single-process script, pocketnode on the Mac alone was 4 to 6 times faster on the pandas jobs and 6 times on fuzzy matching; that is the parallelism, not the phone.
+- Reading: the phone adds six cores (two fast) to the Mac's ten, so the ceiling is modest. Work made of many independent CPU-bound tasks gains 20–40%. Work dominated by one large table gains nothing, and in the worst case (sub-second jobs) cost about a tenth.
+
+### Sustained heat
+- [M] Ten minutes of continuous float32 matmul on every core: 1,897 GFLOPS at the start; thermal state "fair" after 55 s (about 1,580); "serious" after 175 s (about 1,400); 1,060–1,270 at the end. The phone never stopped or dropped the connection.
+
+### A guard fault found by the fresh install
+- [M] The first `pocketnode check` after this install failed 5 of 32 items. The phone's cache held older copies of pure-Python packages that had since been updated on the Mac. Replacing one calls `shutil.rmtree`, which removes entries by name relative to an open directory (`dir_fd`). The file guard read those bare names as paths in the Mac's working directory and refused the task. Where the import being served was torch's, torch was left half imported and unusable until the app restarted.
+- The same fault refused any phone task that removed a directory tree in the main interpreter, `tempfile.TemporaryDirectory` included. The guard now resolves such a name against its directory (`F_GETPATH`) and checks the full path. After the fix: 32 passed, 0 failed.
