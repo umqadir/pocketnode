@@ -5,6 +5,9 @@ binary's reference to the library is pointed at the shim. Two sources of
 implementations, both behaving the way the API itself defines failure:
 
 - a hand-written table for symbols with a correct iOS meaning;
+- BLAS and LAPACK routines imported from Accelerate without the Fortran
+  underscore (`dgemm`): macOS exports each routine under both names, iOS only
+  as `dgemm_`, so the missing name jumps to the one that exists;
 - any function the macOS SDK declares as returning OSStatus gets a stub
   returning errSecUnimplemented (-4): the API's own "not supported here".
 
@@ -48,9 +51,29 @@ def _macos_headers(lib: str) -> str:
     return "\n".join(p.read_text(errors="replace") for p in root.rglob("*.h"))
 
 
+def _fortran_twin(sym: str, lib: str) -> str | None:
+    """A jump from `_dgemm` to `_dgemm_` when iOS Accelerate exports only the latter.
+
+    On macOS the two names are one function (the same address), so every argument
+    passes through untouched. scipy 1.18's SuperLU imports the plain names."""
+    if "/Accelerate.framework/" not in lib or not re.fullmatch(r"_[a-z][a-z0-9]*", sym):
+        return None
+    try:
+        from . import symcheck
+        exports = symcheck.exports_of(lib)
+    except Exception:  # noqa: BLE001 - no PyYAML, no SDK: can't tell, so no shim
+        return None
+    if not exports or sym + "_" not in exports:
+        return None
+    return f'__asm__(".text\\n.globl {sym}\\n.p2align 2\\n{sym}:\\n b {sym}_\\n");'
+
+
 def implementation(sym: str, lib: str) -> str | None:
     if sym in IMPLEMENTATIONS:
         return IMPLEMENTATIONS[sym]
+    twin = _fortran_twin(sym, lib)
+    if twin:
+        return twin
     name = sym[1:] if sym.startswith("_") else sym
     if re.search(rf"\bOSStatus\s+{re.escape(name)}\s*\(", _macos_headers(lib)):
         return f"int {name}() {{ return -4; /* errSecUnimplemented */ }}"

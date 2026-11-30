@@ -440,3 +440,20 @@ The sideloaded app runs whatever its Mac sends, silently. That is the one thing 
 ### A guard fault found by the fresh install
 - [M] The first `pocketnode check` after this install failed 5 of 32 items. The phone's cache held older copies of pure-Python packages that had since been updated on the Mac. Replacing one calls `shutil.rmtree`, which removes entries by name relative to an open directory (`dir_fd`). The file guard read those bare names as paths in the Mac's working directory and refused the task. Where the import being served was torch's, torch was left half imported and unusable until the app restarted.
 - The same fault refused any phone task that removed a directory tree in the main interpreter, `tempfile.TemporaryDirectory` included. The guard now resolves such a name against its directory (`F_GETPATH`) and checks the full path. After the fix: 32 passed, 0 failed.
+
+## Freshness check before release — Nov 29, 2026
+
+Everything the project pins, links to or relies on was checked against its current state. [C] = read from the primary source on this date; [M] = measured here.
+
+### Still current
+- [C] Python-Apple-support 3.13-b18, XcodeGen 2.48.0 (2.49.0 is out; nothing in it affects this project), cibuildwheel 4.3.5 and the wheel-build pins, the App Store package set, the runtime dependency bounds, the CI runner and actions.
+- [C] The App Review guideline sections, the licence agreement's interpreted-code text, the three required-reason codes, the free Apple ID limits (7-day profiles, 10 App IDs, 3 apps per device) and the continued-processing rule all read as quoted above.
+- [C] Nothing released in the last two months runs Python or PyTorch on an iPhone from a Mac. PyTorch 2.15 and MLX 0.32.5 still publish no iOS wheels.
+
+### What had moved
+- [C] The phone had only been tested with the packages in one Mac environment (numpy 2.3, pandas 2.3, scipy 1.16, scikit-learn 1.8, torch 2.11, MLX 0.31). A new environment today gets numpy 2.5.5, pandas 3.1.1, scipy 1.18.1, scikit-learn 1.9.1, pyarrow 26, torch 2.15.0 and MLX 0.32.5.
+- [C] torch 2.12 and later embed a second shader library, `__TEXT,metal_40` (Metal 4.0, built for OS 26.2), beside `metal_basic`. torch reads it when the OS is 26.2 or later and the GPU is Apple7 or newer, which is every phone this app runs on, so the iOS build of `metal_basic` alone was no longer enough. [M] Both libraries of torch 2.15.0 compile for iOS (53 shaders each, about 32 s) and fit their sections (110 MB in 117, 120 MB in 131). Staging now replaces every `metal_*` section the wheel has.
+- [M] scipy 1.18's SuperLU imports BLAS routines from Accelerate without the Fortran underscore (`dgemm`). macOS exports both names for one function (the same address); iOS exports only `dgemm_`. The module was left out and `scipy.optimize` and scikit-learn failed to import. A shim now forwards each plain name to its underscored twin.
+- [C] Before Xcode 27 the Identifier column of `devicectl list devices` held a CoreDevice identifier, not the UDID, so reading the table would find no phone on Xcode 26. Phones are now read from `--json-output`, whose fields are the same in both, with the table as a fallback. Xcode 26 itself is untested.
+- [C] CPython 3.13 is in security-only maintenance; 3.15 is the current release, and iOS builds exist for 3.14 and 3.15. pocketnode is still 3.13 only, and the README says so.
+- [M] With the current versions in the iOS 27 simulator: 29 passed, 0 failed, 5 skipped (torch's GPU is off there, MLX isn't in the simulator build, polars wasn't in that environment). The device run with the current versions is recorded below when done.
