@@ -25,14 +25,28 @@ df.pn.groupby("customer").apply(features)             # pandas, split across Mac
 
 ## Benchmarks
 
-Measured on an iPhone 18 Pro:
+Measured on an iPhone 18 Pro beside an M4 MacBook Air, both idle:
 
-| | |
-|---|---|
-| Pure Python | 38 million loop iterations a second per core, on six cores |
-| NumPy matrix multiply | 2,100 GFLOPS in float32, 510 in float64 |
-| PyTorch, small CNN, batch of 64 | 20 ms a training step on the GPU, 70 ms on the CPU |
-| MLX, half-precision matrix multiply | 6 to 10 TFLOPS on the GPU |
+| | iPhone 18 Pro | M4 MacBook Air |
+|---|---|---|
+| Pure Python, one core | 34 to 38 million loop iterations a second | 33 to 34 million |
+| NumPy matrix multiply, float32 | 1,900 to 2,100 GFLOPS | 1,700 GFLOPS |
+| NumPy matrix multiply, float64 | 490 to 520 GFLOPS | 440 GFLOPS |
+| MLX half-precision matrix multiply, GPU | 6 to 10 TFLOPS | 2 to 3 TFLOPS |
+| PyTorch small CNN, batch of 64, GPU | 20 ms a training step | 13 ms |
+| PyTorch small CNN, batch of 64, CPU | 71 ms a training step | 114 ms |
+
+The same jobs on the Mac's ten cores alone, and split between them and the phone's six:
+
+| Job | Mac alone | Mac and phone |
+|---|---|---|
+| Grid search, 60 random-forest fits | 27 s | 21 to 23 s |
+| Fuzzy-match 6,000 names | 4.8 s | 3.3 to 4.1 s |
+| Bootstrap, 600 resamples | 0.46 s | 0.33 to 0.37 s |
+| Monte Carlo, 96 random walks | 0.31 s | 0.24 s |
+| pandas group-apply, 6 million rows | 4.4 s | 4.4 to 5.2 s |
+
+A job made of many separate CPU-bound tasks finishes 20 to 40% sooner with the phone. A pandas job that is mostly moving one large table gains nothing, and the scheduler keeps most of it on the Mac. After ten minutes of continuous full load the phone runs at about two thirds of its starting speed. The scripts are in `benchmarks/`.
 
 ## Install
 
