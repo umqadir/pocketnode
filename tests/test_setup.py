@@ -160,6 +160,40 @@ def test_phone_states():
     assert not c.ok
 
 
+def _device_json(tunnel="disconnected", pairing="paired", reality="physical", udid=UDID):
+    return {"hardwareProperties": {"udid": udid, "deviceType": "iPhone", "reality": reality,
+                                   "marketingName": "iPhone 18 Pro", "productType": "iPhone19,2"},
+            "connectionProperties": {"tunnelState": tunnel, "pairingState": pairing},
+            "deviceProperties": {"name": "Someone's iPhone"}, "identifier": "50197200-AAAA-BBBB-CCCC-000000000000"}
+
+
+def test_devices_from_json():
+    # The JSON names the UDID in every Xcode; the table printed a CoreDevice identifier before Xcode 27.
+    data = {"result": {"devices": [_device_json(), _device_json(reality="simulated", udid=SIM_UDID)]}}
+    devs = app_mod.parse_devices_json(data)
+    assert [d["udid"] for d in devs] == [UDID] and devs[0]["available"] and devs[0]["paired"]
+    assert setup.check_phone(devs)[1] == UDID and setup.check_phone(devs)[0].ok
+    for kw, available, paired in (({"tunnel": "connected", "pairing": "unpaired"}, True, True),
+                                  ({"tunnel": "unavailable"}, False, True),
+                                  ({"pairing": "unpaired"}, True, False)):
+        d = app_mod.parse_devices_json({"result": {"devices": [_device_json(**kw)]}})[0]
+        assert (d["available"], d["paired"]) == (available, paired), kw
+
+
+def test_devices_reads_json_and_falls_back_to_the_table(tmp_path):
+    import json
+    import subprocess
+
+    def with_json(cmd):
+        with open(cmd[cmd.index("--json-output") + 1], "w") as f:
+            json.dump({"result": {"devices": [_device_json()]}}, f)
+        return subprocess.CompletedProcess(cmd, 0, "an older table with a CoreDevice identifier\n", "")
+
+    assert [d["udid"] for d in app_mod.devices(with_json)] == [UDID]
+    table_only = lambda cmd: subprocess.CompletedProcess(cmd, 0, DEVICES, "")  # noqa: E731
+    assert [d["udid"] for d in app_mod.devices(table_only)] == [UDID]
+
+
 def test_connected_phone_counts_as_paired():
     # While a CoreDevice tunnel is up, the State column says `connected`, not `available (paired)`.
     for state in ("connected         ", "connected (no DDI)"):

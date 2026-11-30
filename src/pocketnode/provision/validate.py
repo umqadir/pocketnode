@@ -174,7 +174,8 @@ def exports(p: Path) -> set[str]:
     return out
 
 
-# Required-reason APIs (https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)
+# Required-reason APIs; the codes are listed at
+# https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype
 REASON_SYMBOLS = {
     **{f"_{s}": ("NSPrivacyAccessedAPICategoryFileTimestamp", "C617.1") for s in
        ("stat", "fstat", "lstat", "fstatat", "getattrlist", "fgetattrlist", "getattrlistbulk", "getattrlistat")},

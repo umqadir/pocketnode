@@ -83,6 +83,38 @@ def test_patch_no_section(tmp_path):
         torch_metal.patch(lib, tmp_path / "m.metallib")
 
 
+@needs_clang
+def test_every_shader_section_is_replaced(tmp_path, monkeypatch):
+    # torch 2.12 and later carry a second library, metal_40, which torch reads on OS 26.2 or later.
+    blob = tmp_path / "blob40"
+    blob.write_bytes(b"\2" * 5000)
+    lib = _dylib(tmp_path, b"\1" * 4096, extra=[f"-Wl,-sectcreate,__TEXT,metal_40,{blob}"])
+    assert sorted(torch_metal.shader_sections(lib)) == ["metal_40", "metal_basic"]
+    pk = tmp_path / "pk"
+    (pk / "torch" / "lib").mkdir(parents=True)
+    shutil.copy(lib, pk / "torch" / "lib" / "libtorch_cpu.dylib")
+    built = []
+
+    def build(version, sdk, progress=None, section="metal_basic"):
+        built.append(section)
+        out = tmp_path / f"{section}.metallib"
+        out.write_bytes(section.encode() * 20)
+        return out
+
+    monkeypatch.setattr(torch_metal, "build", build)
+    assert torch_metal.install(pk, "2.15.0", "iphoneos")
+    assert sorted(built) == ["metal_40", "metal_basic"]
+    data = (pk / "torch" / "lib" / "libtorch_cpu.dylib").read_bytes()
+    assert b"metal_basic" * 20 in data and b"metal_40" * 20 in data and b"\2" * 5000 not in data
+
+
+def test_shader_flavours():
+    assert torch_metal._flavour("metal_basic") == ("kernels_basic", "metal3.1", "26.0")
+    assert torch_metal._flavour("metal_40") == ("kernels_40", "metal4.0", "26.2")
+    with pytest.raises(LookupError):
+        torch_metal._flavour("metal_future")
+
+
 def test_libtorch_cpu_framework_name(tmp_path):
     from pocketnode.provision.stage import Stager
     s = Stager.__new__(Stager)

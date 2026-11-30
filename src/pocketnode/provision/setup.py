@@ -150,9 +150,9 @@ def check_signing(teams: dict[str, str], signed_in: bool, team: str | None = Non
     return Check(True, f"team {team} ({name}){kind}")
 
 
-def check_phone(devices_text: str) -> tuple[Check, str | None]:
-    """(check, UDID of the phone to use) from `xcrun devicectl list devices` output."""
-    devs = app_mod.parse_devices(devices_text)
+def check_phone(devices: str | list[dict]) -> tuple[Check, str | None]:
+    """(check, UDID of the phone to use) from app.devices(), or from `xcrun devicectl list devices` text."""
+    devs = app_mod.parse_devices(devices) if isinstance(devices, str) else devices
     ready = [d for d in devs if d["available"] and d["paired"]]
     if ready:
         more = f" (using the first of {len(ready)})" if len(ready) > 1 else ""
@@ -401,7 +401,7 @@ class Setup:
         udid: list[str | None] = [None]
 
         def connected() -> Check:
-            c, udid[0] = check_phone(run_cmd(["xcrun", "devicectl", "list", "devices"]).stdout)
+            c, udid[0] = check_phone(app_mod.devices(run_cmd))
             return c
 
         self.step("iPhone", connected, waiting="the iPhone")

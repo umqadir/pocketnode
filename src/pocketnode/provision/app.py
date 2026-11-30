@@ -631,6 +631,37 @@ def parse_devices(text: str) -> list[dict]:
     return out
 
 
+def parse_devices_json(data: dict) -> list[dict]:
+    """The same list from `devicectl list devices --json-output`. Its fields have kept their meaning
+    across Xcode versions; the table's Identifier column held a CoreDevice identifier, not the UDID,
+    before Xcode 27."""
+    out = []
+    for d in data["result"]["devices"]:
+        hw, conn = d.get("hardwareProperties") or {}, d.get("connectionProperties") or {}
+        udid = hw.get("udid")
+        if not udid or hw.get("deviceType") != "iPhone" or hw.get("reality") != "physical":
+            continue
+        tunnel = conn.get("tunnelState")
+        name = (d.get("deviceProperties") or {}).get("name") or "iPhone"
+        out.append({"udid": udid, "available": tunnel != "unavailable",
+                    "paired": tunnel == "connected" or conn.get("pairingState") == "paired",
+                    "line": f"{name} ({hw.get('marketingName') or hw.get('productType') or 'iPhone'})"})
+    return out
+
+
+def devices(run=None) -> list[dict]:
+    """Physical iPhones as devicectl lists them, from its JSON where that can be read."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "devices.json")
+        r = (run or _run)(["xcrun", "devicectl", "list", "devices", "--json-output", path])
+        try:
+            with open(path) as f:
+                return parse_devices_json(json.load(f))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return parse_devices(r.stdout)
+
+
 def developer_mode(text: str, udid: str) -> bool | None:
     """Developer Mode for `udid` from `devmodectl list` output; None if it isn't listed."""
     for line in text.splitlines():
@@ -644,8 +675,7 @@ def developer_mode(text: str, udid: str) -> bool | None:
 
 
 def device_udid() -> str:
-    r = _run(["xcrun", "devicectl", "list", "devices"])
-    for d in parse_devices(r.stdout):
+    for d in devices():
         if d["available"]:
             return d["udid"]
     raise RuntimeError("no iPhone connected (plug it in and unlock it)")
