@@ -16,6 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}  # every uv command, over the repository's .python-version
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
