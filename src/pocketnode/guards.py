@@ -11,6 +11,7 @@ and raises an exception that `except Exception:` won't swallow. Even if a bare
 from __future__ import annotations
 
 import builtins
+import errno
 import io
 import os
 import sys
@@ -93,6 +94,19 @@ def _caller_is_user() -> bool:
     return False
 
 
+def _probing_tempdir() -> bool:
+    """Is tempfile trying out candidate temporary directories? From Python 3.14 multiprocessing
+    tries /tmp when the app's own is too long for a socket path, and joblib goes through it."""
+    f = sys._getframe(2)
+    for _ in range(8):
+        if f is None:
+            break
+        if f.f_code.co_name == "_get_default_tempdir" and f.f_code.co_filename.endswith("tempfile.py"):
+            return True
+        f = f.f_back
+    return False
+
+
 def _under(dir_fd, path):
     """`path` as given with dir_fd=: it is relative to that open directory, not to the
     working directory (shutil.rmtree works this way). None if the directory can't be named."""
@@ -135,6 +149,9 @@ def _check_path(file, writing: bool, op: str):
     if _roots.local(path):
         return
     if writing or path.startswith(_MAC_PREFIXES):
+        if _probing_tempdir():
+            # iOS refuses these directories; the probe then moves on to the next candidate.
+            raise PermissionError(errno.EACCES, "not a directory the phone can write to", path)
         what = "writes" if writing else "reads"
         trip("mac-file", f"{op} {what} {path}, which is on the Mac, not the phone")
     # Anything else (/proc, /sys, ...) gets the OS's own answer, as on the Mac.

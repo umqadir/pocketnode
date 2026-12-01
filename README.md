@@ -55,7 +55,7 @@ uv pip install "pocketnode[all] @ git+https://github.com/umqadir/pocketnode"
 pocketnode setup
 ```
 
-Install it into the Python 3.13 environment your code runs in, since the phone runs that environment's packages. `pocketnode setup` checks Xcode, builds and signs the app with your Apple ID, installs it, and runs a full check against the phone. When something needs you, it tells you what to tap and waits.
+Install it into the Python environment your code runs in (3.13 or later), since the phone runs that environment's packages. `pocketnode setup` checks Xcode, builds and signs the app with your Apple ID, installs it, and runs a full check against the phone. When something needs you, it tells you what to tap and waits.
 
 Apple makes you do four things once:
 
@@ -71,7 +71,7 @@ The first build takes about five minutes; later updates run from the command lin
 | Mac | Apple silicon |
 | Xcode | 26 or later, with the iOS platform. Tested with Xcode 27.1. |
 | iPhone | iOS 26 or later, and a cable. Tested on iOS 27.2. MLX on the GPU needs iOS 26.2. |
-| Python | 3.13. The phone runs CPython 3.13 and your Mac environment has to match it; 3.14 and 3.15 aren't supported yet. |
+| Python | 3.13, 3.14 or 3.15. The phone app is built with the same version as your Mac environment. |
 | Apple ID | free or paid. A free one signs the app for a week at a time; `pocketnode app install` renews it. |
 
 ## Usage
@@ -182,7 +182,7 @@ Manual placement: `ex.on("phone").submit(...)`, `@pn.runs_on("mac")`, or `with p
 
 ## How it works
 
-**The app.** `pocketnode setup` puts a small Python 3.13 app on the phone. Open it and leave it up: it prints a status line on a black screen and keeps the phone awake while in front.
+**The app.** `pocketnode setup` puts a small Python app on the phone. Open it and leave it up: it prints a status line on a black screen and keeps the phone awake while in front.
 
 **The cable.** `pn.connect()` finds the phone over USB on its own. Round trips take about a millisecond, and a USB 2 cable moves 34 MB a second. A pairing token built into your copy of the app keeps other Macs out.
 
@@ -241,7 +241,7 @@ pocketnode app install  rebuild and reinstall (renews a free Apple ID's week)
 - **"the app on ... was built from a different version of pocketnode"**: you updated pocketnode. Run `pocketnode app install`.
 - **"the bundle identifier ... is taken"**: pick your own with `--bundle-id com.yourname.pocketnode`.
 - **"no iOS GPU shaders"**: `xcodebuild -downloadComponent MetalToolchain`, then `pocketnode app install`.
-- **"Python 3.x" at the first setup step**: create a 3.13 environment (`uv venv --python 3.13`) and install pocketnode there.
+- **"Python 3.x" at the first setup step**: pocketnode needs Python 3.13 or later. Create an environment on one (`uv venv --python 3.13`) and install pocketnode there.
 - **A task seems stuck**: `ex.stacks("phone")` shows what the phone is doing.
 
 </details>
@@ -285,7 +285,7 @@ To work on pocketnode itself:
 
 ```
 uv sync
-uv venv --python 3.13 .phone-sim
+uv venv --python .venv/bin/python .phone-sim
 uv pip install --python .phone-sim/bin/python cloudpickle "numpy==$(uv run python -c 'import numpy; print(numpy.__version__)')"
 uv run pytest
 ```

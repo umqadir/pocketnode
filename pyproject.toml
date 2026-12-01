@@ -6,9 +6,9 @@ readme = "README.md"
 authors = [
     { name = "Uzair Qadir", email = "umqadir@users.noreply.github.com" }
 ]
-# The phone runs CPython 3.13 (BeeWare's Python-Apple-support), and the Mac's
-# Python must be the same minor version: bytecode and extensions are shared.
-requires-python = ">=3.13,<3.14"
+# The phone runs the same CPython minor version as the Mac (bytecode and
+# extensions are shared); these are the ones with an iOS build in provision/tools.py.
+requires-python = ">=3.13,<3.16"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [

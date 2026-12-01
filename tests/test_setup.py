@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -62,6 +63,9 @@ def test_platform():
     assert not c.ok and "Rosetta" in c.fix
     c = setup.check_platform("Darwin", "arm64", (3, 12, 4))
     assert not c.ok and "3.13" in c.fix and c.message == "Python 3.12.4"
+    for minor in (13, 14, 15):
+        assert setup.check_platform("Darwin", "arm64", (3, minor, 1)).ok
+    assert not setup.check_platform("Darwin", "arm64", (3, 16, 0)).ok
     assert not setup.check_platform("Linux", "x86_64", (3, 13, 0)).ok
 
 
@@ -427,3 +431,11 @@ def test_project_generates_in_the_work_dir(home, monkeypatch):
     # Again: idempotent, and the link is kept.
     app_mod.prepare_project("", "dev.pocketnode.app")
     assert (work / "Python.xcframework").is_symlink()
+
+
+def test_the_phone_python_follows_the_mac():
+    from pocketnode.provision import tools, wheels
+    here = "%d.%d" % sys.version_info[:2]
+    assert tools.PYTHON_SUPPORT["python"] == here and wheels.PYTHON == here
+    for v, p in tools.PYTHON_SUPPORTS.items():
+        assert p["url"].endswith(f"/{v}-{p['build']}/Python-{v}-iOS-support.{p['build']}.tar.gz") and len(p["sha256"]) == 64

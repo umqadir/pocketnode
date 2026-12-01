@@ -73,13 +73,15 @@ def check_platform(system: str | None = None, machine: str | None = None,
         return Check(False, f"this Python is {machine}",
                      "pocketnode needs an Apple-silicon Mac and an arm64 Python: the phone runs the Mac's own arm64 "
                      "binaries. On an Apple-silicon Mac this means the Python runs under Rosetta; use an arm64 "
-                     "Python 3.13 (for example `uv venv --python 3.13`).")
+                     "Python (for example `uv venv --python 3.13`).")
     v = ".".join(map(str, version))
-    if version[:2] != (3, 13):
+    known = list(tools.PYTHON_SUPPORTS)
+    if "%d.%d" % version[:2] not in known:
         return Check(False, f"Python {v}",
-                     "the phone runs Python 3.13 and the Mac's Python must be the same minor version. Install "
-                     "pocketnode into a Python 3.13 environment (for example `uv venv --python 3.13`, then "
-                     "`uv pip install pocketnode`) and run `pocketnode setup` from there.")
+                     f"pocketnode runs on Python {', '.join(known[:-1])} or {known[-1]}; the phone gets the same "
+                     f"version as the Mac. Install pocketnode into one of those (for example "
+                     f"`uv venv --python {known[-1]}`, then `uv pip install pocketnode`) and run `pocketnode setup` "
+                     "from there.")
     return Check(True, f"Apple-silicon Mac, Python {v} ({sys.prefix})")
 
 
