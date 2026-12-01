@@ -12,14 +12,18 @@ on:
 jobs:
   test:
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
       - name: Project environment
-        run: uv sync --python 3.13
+        run: uv sync --python ${{ matrix.python }}
       - name: Phone stand-in (numpy at the project's version, and cloudpickle)
         run: |
-          uv venv --python 3.13 .phone-sim
+          uv venv --python .venv/bin/python .phone-sim
           uv pip install --python .phone-sim/bin/python cloudpickle \
             "numpy==$(uv run python -c 'import numpy; print(numpy.__version__)')"
       - name: Tests

@@ -38,7 +38,7 @@ The app is sideloaded with the developer's own signing and Developer Mode enable
 | Memory ceiling | Research pending | Increased-memory-limit entitlement; `os_proc_available_memory()`. |
 | Thermal throttling | Real | Scheduler must adapt. |
 | GIL | Check | Free-threaded CPython for iOS? If none, pure-Python loops use one core. NumPy/BLAS/sklearn release the GIL. |
-| Python minor version must match between Mac and phone | Firm for bytecode shipping | Pick one (3.13 or 3.14) for both. |
+| Python minor version must match between Mac and phone | Firm for bytecode shipping | The app is built with the Mac environment's version; 3.13 and every release after it is supported. |
 
 ## 4. App switching and lifecycle (agreed design)
 

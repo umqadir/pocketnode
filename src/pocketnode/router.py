@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 from . import envinfo
@@ -67,6 +68,17 @@ def check(modules: set[str], node, version_policy: str | None = None) -> Verdict
         return Verdict(True)
     hello = node.hello
     fixed = bool(hello.get("fixed_packages"))
+    theirs = hello.get("python")
+    if theirs:
+        theirs = [int(x) for x in theirs.split(".")[:2]] if isinstance(theirs, str) else list(theirs[:2])
+        if theirs != list(sys.version_info[:2]):
+            there, here = "%d.%d" % tuple(theirs), "%d.%d" % sys.version_info[:2]
+            return Verdict(
+                False,
+                f"{node.name} runs Python {there} and the Mac runs {here}; compiled code only runs on its own version",
+                suggestion=f"use a Python {there} environment on the Mac" if fixed else
+                f"rebuild the app for Python {here} with `pocketnode app install`",
+            )
     policy = policy_for(node, version_policy)
     pkgs = getattr(node, "packages", None)
     if pkgs is None:

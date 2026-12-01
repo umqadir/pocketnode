@@ -457,6 +457,21 @@ def test_cancelled_duplicates_leave_every_phone_slot_working(ex):
     assert time.time() - t0 < 4.0, "all phone slots ran at once"
 
 
+def test_looking_for_a_temp_directory_off_the_phone_is_not_a_mac_file(ex):
+    # Python 3.14's multiprocessing tries /tmp when the app's temp directory is too long for
+    # a socket path (it always is on iOS); scikit-learn with n_jobs reaches that through joblib.
+    def probe():
+        import tempfile
+        import numpy  # noqa: F401 - an extension module: the task runs in the main interpreter
+        try:
+            tempfile._get_default_tempdir(["/tmp", "/var/tmp"])
+        except FileNotFoundError:
+            return tempfile.gettempdir()
+        return "found one"
+
+    assert ex.on("phone").submit(probe).result(timeout=30) not in ("found one", "/tmp")
+
+
 def test_temporary_directory_inside_a_task(ex):
     # shutil.rmtree removes entries by name relative to an open directory (dir_fd);
     # those names aren't relative to the working directory, so they aren't the Mac's.

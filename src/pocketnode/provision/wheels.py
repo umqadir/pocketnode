@@ -32,7 +32,7 @@ BEEWARE_INDEX = "https://pypi.anaconda.org/beeware/simple"
 PACKAGES_FILE = Path(__file__).resolve().parent.parent / "ios" / "Store" / "packages.txt"
 RECIPE_DIR = PACKAGES_FILE.parent / "wheels"  # builds iOS wheels from an sdist (`pocketnode app wheel`)
 UV_PLATFORM = {"iphoneos": "arm64-apple-ios", "iphonesimulator": "arm64-apple-ios-simulator"}
-PYTHON = "3.13"  # the phone's CPython (tools.PYTHON_SUPPORT)
+PYTHON = "%d.%d" % sys.version_info[:2]  # the phone's CPython is the Mac's minor version
 # pocketnode's own subpackages the phone never uses.
 _POCKETNODE_SKIP = {"ios", "provision", "__pycache__", "tests"}
 
@@ -116,7 +116,7 @@ def _no_wheel(output: str, requirements: list[str], sdk: str, house: Path) -> st
         how = (f"Build one with {' and '.join(build)} (it goes into the wheelhouse, {house})" if build else
                f"Put a wheel for it in the wheelhouse ({house}, or the store_wheelhouse setting), built with "
                f"`pocketnode app wheel NAME VERSION`,")
-        return (f"no cp313 iOS wheel ({tag}) found for {what}, and the App Store edition never builds from "
+        return (f"no cp{PYTHON.replace('.', '')} iOS wheel ({tag}) found for {what}, and the App Store edition never builds from "
                 f"source. {how} or remove it from the package list. uv said:\n{output.strip()[-1500:]}")
     return f"installing the iOS wheels failed:\n{output.strip()[-2000:]}"
 

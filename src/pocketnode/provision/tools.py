@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -28,17 +29,21 @@ XCODEGEN = {
     "bytes": 5738697,
 }
 # The phone's Python. Its minor version must match the Mac's (bytecode and
-# extension modules are shared), so this moves to a new minor only together
-# with requires-python.
-PYTHON_SUPPORT = {
-    "python": "3.13",
-    "build": "b18",
-    "url": "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/"
-           "Python-3.13-iOS-support.b18.tar.gz",
-    "sha256": "d06acf2a9c7964a8689566353a0e707402eff822037de5e29ba0e16040f7047d",
-    "bytes": 34524958,
-    "mb": 35,
+# extension modules are shared), so the app is built with the entry for the
+# Python that runs pocketnode. A new minor needs a row here and requires-python.
+_SUPPORT_URL = "https://github.com/beeware/Python-Apple-support/releases/download/{0}-{1}/Python-{0}-iOS-support.{1}.tar.gz"
+PYTHON_SUPPORTS = {
+    "3.13": {"build": "b18", "bytes": 34524958, "mb": 35,
+             "sha256": "d06acf2a9c7964a8689566353a0e707402eff822037de5e29ba0e16040f7047d"},
+    "3.14": {"build": "b14", "bytes": 37299470, "mb": 37,
+             "sha256": "703ff822529f46edcbcd8b88096b2544f6990f3109ad38b4b4b61bb489a7c1ee"},
+    "3.15": {"build": "b3", "bytes": 40067982, "mb": 40,
+             "sha256": "429080dcfab3778b75bbc6548cbfd754dc943cfc6092a92b72022541ff3212a0"},
 }
+for _v, _p in PYTHON_SUPPORTS.items():
+    _p.update(python=_v, url=_SUPPORT_URL.format(_v, _p["build"]))
+# Outside the supported range setup stops at its first check; the oldest entry keeps imports working.
+PYTHON_SUPPORT = PYTHON_SUPPORTS.get("%d.%d" % sys.version_info[:2], PYTHON_SUPPORTS["3.13"])
 METAL_TOOLCHAIN_MB = 840  # measured with Xcode 27.1
 
 

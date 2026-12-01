@@ -542,6 +542,16 @@ def _fake_node(packages, fixed=True, name="Test iPhone"):
                            packages={router._norm(k): v for k, v in packages.items()})
 
 
+def test_a_phone_on_another_python_is_not_used():
+    import sys
+    node = _fake_node({}, fixed=False)
+    node.hello["python"] = [3, sys.version_info[1] + 1, 0]
+    v = router.check({"json"}, node)
+    assert not v.ok and "runs Python" in v.reason and "pocketnode app install" in v.suggestion
+    node.hello["python"] = "%d.%d.9" % sys.version_info[:2]
+    assert router.check({"json"}, node).ok
+
+
 def test_release_version_policy(monkeypatch):
     from pocketnode import envinfo
     monkeypatch.setattr(envinfo, "manifest", lambda: {"numpy": {"kind": "compiled", "dist": "numpy",

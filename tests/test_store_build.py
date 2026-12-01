@@ -5,6 +5,7 @@ compiled with clang when the SDKs are there, else those tests are skipped."""
 
 from __future__ import annotations
 
+import sys
 import json
 import os
 import plistlib
@@ -273,7 +274,7 @@ def test_missing_wheel_message(tmp_path):
     out = ("error: No solution found\n  Because pandas>=1.2.0,<=1.5.3 has no wheels with a matching Python ABI "
            "tag ...\nhint: Wheels are required for `pandas` because building from source is disabled")
     msg = wheels._no_wheel(out, ["numpy==2.5.2.post1", "pandas"], "iphoneos", tmp_path / "wh")
-    assert msg.startswith("no cp313 iOS wheel") and "pandas" in msg.split("uv said")[0]
+    assert msg.startswith(f"no cp3{sys.version_info[1]} iOS wheel") and "pandas" in msg.split("uv said")[0]
     assert "numpy" not in msg.split("uv said")[0] and str(tmp_path / "wh") in msg
     assert "pocketnode app wheel NAME VERSION" in msg  # unpinned: the generic form
     msg = wheels._no_wheel(out, ["numpy==2.5.2.post1", "pandas==3.1.1"], "iphonesimulator", tmp_path / "wh")

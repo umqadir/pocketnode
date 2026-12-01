@@ -455,5 +455,23 @@ Everything the project pins, links to or relies on was checked against its curre
 - [C] torch 2.12 and later embed a second shader library, `__TEXT,metal_40` (Metal 4.0, built for OS 26.2), beside `metal_basic`. torch reads it when the OS is 26.2 or later and the GPU is Apple7 or newer, which is every phone this app runs on, so the iOS build of `metal_basic` alone was no longer enough. [M] Both libraries of torch 2.15.0 compile for iOS (53 shaders each, about 32 s) and fit their sections (110 MB in 117, 120 MB in 131). Staging now replaces every `metal_*` section the wheel has.
 - [M] scipy 1.18's SuperLU imports BLAS routines from Accelerate without the Fortran underscore (`dgemm`). macOS exports both names for one function (the same address); iOS exports only `dgemm_`. The module was left out and `scipy.optimize` and scikit-learn failed to import. A shim now forwards each plain name to its underscored twin.
 - [C] Before Xcode 27 the Identifier column of `devicectl list devices` held a CoreDevice identifier, not the UDID, so reading the table would find no phone on Xcode 26. Phones are now read from `--json-output`, whose fields are the same in both, with the table as a fallback. Xcode 26 itself is untested.
-- [C] CPython 3.13 is in security-only maintenance; 3.15 is the current release, and iOS builds exist for 3.14 and 3.15. pocketnode is still 3.13 only, and the README says so.
+- [C] CPython 3.13 is in security-only maintenance; 3.15 is the current release, and iOS builds exist for 3.14 and 3.15. pocketnode was 3.13 only on this date; 3.14 and 3.15 were added on Dec 1 (below).
 - [M] With the current versions in the iOS 27 simulator: 29 passed, 0 failed, 5 skipped (torch's GPU is off there, MLX isn't in the simulator build, polars wasn't in that environment). The device run with the current versions is recorded below when done.
+
+## Python 3.14 and 3.15 — Dec 1, 2026 (Mac and the iOS 27 simulator; no device run yet)
+
+pocketnode supports Python 3.13 and every release after it, and a new release is added when it comes out. The phone app is built with the same minor version as the Mac environment that runs `pocketnode setup`; there is nothing to choose. A phone whose app was built for another version gets no work, and the message says to run `pocketnode app install`.
+
+3.13 is the floor because the phone runs pure-Python tasks in parallel through `_interpreters`, which first appears there. 3.12 has an older interface and 3.11 has no per-interpreter GIL, so either would need its own code.
+
+- [C] BeeWare's Python-Apple-support has iOS builds for 3.13 (b18), 3.14 (b14) and 3.15 (b3), and an alpha of 3.16. numpy 2.5.5, pandas 3.1.2, scipy 1.18.1, scikit-learn 1.9.1, pyarrow 26.0.1, polars 2.2.0, torch 2.15.0 and MLX 0.32.5 all install on 3.14 and 3.15. PyYAML 6.0.3 has no 3.15 wheel and installs there as pure Python.
+- [M] With one table row per version and no version-specific code, the app builds and runs in the simulator on Python 3.14.10 and 3.15.2: `pocketnode check` 30 passed, 0 failed, 4 skipped on each (the GPU and App Store items). Subinterpreters are on in both.
+- [M] Tests: 232 passed on 3.13 and on 3.14; 223 passed and 9 skipped on 3.15. The nine use PyYAML as their small compiled package and skip where it isn't compiled.
+- [M] One fault, on 3.14 and 3.15 alike: scikit-learn with `n_jobs=-1` was refused. From 3.14, multiprocessing tries `/tmp` when the temp directory is too long for a socket path, which an app's always is, and joblib reaches that code. The file guard took the trial file for a write to the Mac. It now refuses tempfile's directory trials with a plain permission error, as iOS does, and Python falls back to the app's own directory.
+- Not done: a run on the phone itself with 3.14 or 3.15 (signing, the GPU, MLX).
+
+Adding a release:
+1. Add its row to `PYTHON_SUPPORTS` in `provision/tools.py` (build, size and SHA-256 of the Python-Apple-support release).
+2. Raise the upper bound of `requires-python` and run `uv lock`.
+3. Add it to the matrix in `.github/workflows/tests.yml` and to the README's requirements row.
+4. From an environment on that Python, build for the simulator and run `pocketnode check --address 127.0.0.1:7151`; then once on a phone.
