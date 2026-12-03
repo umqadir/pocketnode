@@ -138,6 +138,7 @@ class Worker:
         # version wins over one bundled with the app.
         self.site = Path(site_dir or self.cache_dir / "site")
         self.site.mkdir(parents=True, exist_ok=True)
+        _keep_site_for_this_python(self.site)
         if self.uses_site and str(self.site) not in sys.path:
             sys.path.insert(0, str(self.site))
         self._installs: dict[str, set[str] | None] = {}  # req -> modules loaded before it (None: failed)
@@ -1108,6 +1109,22 @@ def _remove(p: Path) -> None:
         shutil.rmtree(p)
     elif p.exists() or p.is_symlink():
         p.unlink()
+
+
+def _keep_site_for_this_python(site: Path) -> None:
+    """Empty the added-packages directory if another Python version filled it. It outlives an app
+    reinstall, and compiled packages only load on the version they were built for."""
+    mark = site / ".python"
+    here = "%d.%d" % sys.version_info[:2]
+    try:
+        was = mark.read_text().strip()
+    except OSError:
+        was = "3.13"  # before the marker existed the app was always 3.13
+    if was != here:
+        for p in site.iterdir():
+            _remove(p)
+    if was != here or not mark.exists():
+        mark.write_text(here)
 
 
 def _importable(p: Path) -> str | None:

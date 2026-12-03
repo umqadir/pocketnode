@@ -1,7 +1,8 @@
 """Shim libraries for symbols macOS binaries import but iOS lacks.
 
 A shim re-exports the real library and adds the few missing symbols, and the
-binary's reference to the library is pointed at the shim. Two sources of
+binary's reference to the library is pointed at the shim. (OVERRIDES uses the
+same mechanism for a symbol iOS has but answers differently.) Sources of
 implementations, both behaving the way the API itself defines failure:
 
 - a hand-written table for symbols with a correct iOS meaning;
@@ -39,6 +40,31 @@ IMPLEMENTATIONS = {
     "_MTLRemoveDeviceObserver": "void MTLRemoveDeviceObserver(id observer) { (void)observer; }",
 }
 
+# Symbols iOS has, but whose iOS behaviour a package's macOS code doesn't allow for.
+# symbol (Mach-O name) -> C definition that calls the real one and repairs the answer.
+OVERRIDES = {
+    # PyTorch 2.12+ reads the GPU's core count from the IORegistry and uses the answer unchecked
+    # (MPSDevice::getCoreCount). An iOS app isn't given that property, and the null crashed the
+    # first matrix-times-vector on the GPU. Zero is PyTorch's own value for "unknown".
+    "_IORegistryEntryCreateCFProperty": (
+        "#include <CoreFoundation/CoreFoundation.h>\n#include <dlfcn.h>\n#include <dispatch/dispatch.h>\n"
+        "CFTypeRef IORegistryEntryCreateCFProperty(unsigned int entry, CFStringRef key, CFAllocatorRef alloc,\n"
+        "                                         unsigned int options) {\n"
+        "  static CFTypeRef (*real)(unsigned int, CFStringRef, CFAllocatorRef, unsigned int);\n"
+        "  static dispatch_once_t once;\n"
+        "  dispatch_once(&once, ^{\n"
+        '    void *h = dlopen("/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", RTLD_LAZY);\n'
+        '    if (!h) h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);\n'
+        '    real = h ? dlsym(h, "IORegistryEntryCreateCFProperty") : 0;\n'
+        "  });\n"
+        "  CFTypeRef v = real ? real(entry, key, alloc, options) : 0;\n"
+        '  if (!v && key && CFEqual(key, CFSTR("gpu-core-count"))) {\n'
+        "    int unknown = 0;\n"
+        "    v = CFNumberCreate(alloc, kCFNumberSInt32Type, &unknown);\n"
+        "  }\n"
+        "  return v;\n}"),
+}
+
 
 @functools.lru_cache(None)
 def _macos_headers(lib: str) -> str:
@@ -71,6 +97,8 @@ def _fortran_twin(sym: str, lib: str) -> str | None:
 def implementation(sym: str, lib: str) -> str | None:
     if sym in IMPLEMENTATIONS:
         return IMPLEMENTATIONS[sym]
+    if sym in OVERRIDES:
+        return OVERRIDES[sym]
     twin = _fortran_twin(sym, lib)
     if twin:
         return twin

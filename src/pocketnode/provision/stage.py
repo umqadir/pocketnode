@@ -281,6 +281,11 @@ class Stager:
             links[p] = {}
             for ref in deps:
                 target = _resolve(ref, p, rpaths)
+                if target is None and ref.startswith("@rpath/"):
+                    # A library with no search path of its own is found through the module that
+                    # loaded it (MLX's libmlx finds libjaccl that way): its neighbour of that name.
+                    beside = (p.parent / ref[len("@rpath/"):]).resolve()
+                    target = beside if beside in names else None
                 if target is not None and target in names:
                     links[p][ref] = names[target]
         def one(p):
@@ -328,7 +333,7 @@ class Stager:
 
         def check(p):
             try:
-                r = symcheck.analyze(str(p))
+                r = symcheck.analyze(str(p), watch=shims.OVERRIDES)
             except Exception as e:
                 return p, f"check failed: {e}"
             # System frameworks iOS lacks (AppKit, Carbon, ...) back peripheral
@@ -337,7 +342,7 @@ class Stager:
             weak = {l for l in r["missing_libs"] if l.startswith("/System/Library/Frameworks/")}
             bad = [l for l in r["missing_libs"] if l not in weak]
             by_lib: dict[str, list[str]] = {}
-            for sym, lib in r["missing_syms"]:
+            for sym, lib in r["missing_syms"] + r["watched"]:
                 by_lib.setdefault(lib, []).append(sym)
             if not bad and (weak or by_lib) and all(shims.can_shim(v, l) for l, v in by_lib.items()):
                 absent = {l: r["absent_imports"].get(l, []) for l in weak}

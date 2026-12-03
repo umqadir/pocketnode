@@ -129,7 +129,8 @@ def leaf(install):
     b = os.path.basename(install)
     return b.split(".")[0]
 
-def analyze(path):
+def analyze(path, watch=()):
+    """What `path` needs that iOS lacks. `watch`: symbols to report (under "watched") when imported."""
     libs = []
     out = subprocess.run(["otool", "-arch", "arm64", "-L", path], capture_output=True, text=True).stdout.splitlines()[1:]
     own = subprocess.run(["otool", "-arch", "arm64", "-D", path], capture_output=True, text=True).stdout.splitlines()[1:]
@@ -140,7 +141,7 @@ def analyze(path):
         if l: libs.append(l.split(" (compatibility")[0])
     imps = subprocess.run(["dyld_info", "-arch", "arm64", "-imports", path], capture_output=True, text=True).stdout
     res = {"missing_libs": [], "missing_syms": [], "flat_nonpy": [], "flat_py": 0, "rpath_libs": [],
-           "absent_imports": {}}
+           "absent_imports": {}, "watched": []}
     leafmap = {leaf(l): l for l in libs}
     for l in libs:
         if l.startswith("@"):
@@ -167,6 +168,8 @@ def analyze(path):
         if ex is None: continue
         if sym not in ex and not weak:
             res["missing_syms"].append((sym, lib))
+        elif sym in watch and sym in ex:
+            res["watched"].append((sym, lib))
     return res
 
 if __name__ == "__main__":

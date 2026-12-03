@@ -34,7 +34,7 @@ def _row_chunks(obj, n: int):
 
 
 def _group_chunks(df, by, n: int, groupby_kwargs: dict):
-    """Partition rows so each group lands whole in one chunk, balanced by row count."""
+    """Row positions per chunk, so each group lands whole in one chunk, balanced by row count."""
     gb = df.groupby(by, **{k: v for k, v in groupby_kwargs.items() if k in ("level", "dropna", "sort")})
     sizes = gb.size()
     target = len(df) / n
@@ -49,7 +49,7 @@ def _group_chunks(df, by, n: int, groupby_kwargs: dict):
     if cur:
         chunks.append(cur)
     import numpy as np
-    return [df.iloc[np.sort(np.concatenate(c))] for c in chunks]
+    return [np.sort(np.concatenate(c)) for c in chunks]
 
 
 def _apply_groups(chunk, by, func, gkw, method, args, kwargs):
@@ -73,20 +73,32 @@ def _series_map(chunk, func, na_action):
     return chunk.map(func, na_action=na_action)
 
 
+def _series_apply(chunk, func, args, kwargs):
+    return chunk.apply(func, args=args, **kwargs)
+
+
+# Which argument is the user's function: timing, checking against the Mac and "keep it on the
+# Mac" belong to that function, not to the wrapper every call goes through.
+_apply_groups.__pocketnode_inner__ = 2
+for _w in (_apply_rows, _apply_cols, _call, _series_map, _series_apply):
+    _w.__pocketnode_inner__ = 1
+
+
 class PocketGroupBy:
     def __init__(self, df, by, executor, npartitions, groupby_kwargs):
         self._df, self._by, self._ex, self._n, self._gkw = df, by, executor, npartitions, groupby_kwargs
 
     def _run(self, method, func, args, kwargs, combine):
         ex = _ex(self._ex)
-        chunks = _group_chunks(self._df, self._by, _nparts(ex, self._n, max(1, self._df.shape[0])), self._gkw)
-        futs = [ex.submit(_apply_groups, c, self._by, func, self._gkw, method, args, kwargs) for c in chunks]
-        return combine([f.result() for f in futs])
+        pos = _group_chunks(self._df, self._by, _nparts(ex, self._n, max(1, self._df.shape[0])), self._gkw)
+        futs = [ex.submit(_apply_groups, self._df.iloc[c], self._by, func, self._gkw, method, args, kwargs)
+                for c in pos]
+        return combine([f.result() for f in futs], pos)
 
     def apply(self, func, *args, **kwargs):
         sort = self._gkw.get("sort", True)
 
-        def combine(parts):
+        def combine(parts, pos):
             out = pd.concat(parts)
             if sort:  # chunks hold disjoint groups; restore pandas' sorted group order
                 lv = list(range(_nkeys(self._by)))
@@ -105,14 +117,26 @@ class PocketGroupBy:
     def apply_agg(self, method, func, args, kwargs):
         sort = self._gkw.get("sort", True)
 
-        def combine(parts):
+        def combine(parts, pos):
             out = pd.concat(parts)
             return out.sort_index(kind="stable") if sort else out
         return self._run(method, func, args, kwargs, combine)
 
     def transform(self, func, *args, **kwargs):
-        # transform keeps the original row index; put rows back in original order.
-        return self._run("transform", func, args, kwargs, lambda parts: pd.concat(parts).loc[self._df.index])
+        def combine(parts, pos):
+            # transform keeps every row in its place. By position: index labels can repeat.
+            import numpy as np
+            order = np.concatenate(pos)
+            out = pd.concat(parts).iloc[np.argsort(order, kind="stable")]
+            if len(order) < len(self._df):  # a row with a missing key is in no group: pandas gives it NaN
+                at = np.full(len(self._df), -1)
+                at[np.sort(order)] = np.arange(len(order))
+                keep = at >= 0
+                out = out.iloc[np.where(keep, at, 0)]
+                out = out.where(keep if out.ndim == 1 else keep[:, None])
+                out.index = self._df.index
+            return out
+        return self._run("transform", func, args, kwargs, combine)
 
 
 def _nkeys(by) -> int:
@@ -162,7 +186,7 @@ class SeriesAccessor:
     def apply(self, func, args=(), *, executor=None, npartitions=None, **kwargs):
         ex = _ex(executor)
         parts = _row_chunks(self._s, _nparts(ex, npartitions, len(self._s)))
-        futs = [ex.submit(_call, p, lambda c, *a, **k: c.apply(func, args=a, **k), args, kwargs) for p in parts]
+        futs = [ex.submit(_series_apply, p, func, args, kwargs) for p in parts]
         return pd.concat([f.result() for f in futs])
 
     def map_partitions(self, func, *args, executor=None, npartitions=None, **kwargs):
