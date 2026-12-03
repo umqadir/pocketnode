@@ -72,6 +72,7 @@ The first build takes about five minutes; later updates run from the command lin
 | Xcode | 26 or later, with the iOS platform. Tested with Xcode 27.1. |
 | iPhone | iOS 26 or later, and a cable. Tested on iOS 27.2. MLX on the GPU needs iOS 26.2. |
 | Python | 3.13, 3.14 or 3.15. The phone app is built with the same version as your Mac environment. |
+| Packages | whatever your environment has. Tested on the phone with numpy 2.5, pandas 3.1, scipy 1.18, scikit-learn 1.9, PyTorch 2.15 and MLX 0.32 on all three Python versions. |
 | Apple ID | free or paid. A free one signs the app for a week at a time; `pocketnode app install` renews it. |
 
 ## Usage
