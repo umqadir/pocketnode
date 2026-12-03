@@ -194,7 +194,7 @@ Manual placement: `ex.on("phone").submit(...)`, `@pn.runs_on("mac")`, or `with p
 
 **Caching.** Arrays, DataFrames and PyTorch weights ship as raw buffers and cache on the phone by content, so an `X` used across 200 fits crosses the cable once. Anything 8 MB or larger is also kept on the phone's disk, so model weights and big tables survive an app restart. On an iPhone 18 Pro a 98 MB PyTorch model crossed in 3.5 s with its first task, and each task after that sent 50 KB. The disk cache uses up to a fifth of the phone's free space, capped at 50 GB, and drops the least recently used first.
 
-**Scheduling.** pocketnode measures each function on each device, and the link's speed, then sends tasks where they'll finish soonest. Memory-bound operations like filtering or merging one large table stay on the Mac. Compute-heavy work spreads out.
+**Scheduling.** Tasks wait in one queue, and each Mac core and each phone core takes the next one when it's free. The phone leaves a task for the Mac when it would finish sooner there, judged from how long that function's earlier tasks took on each device and the time to send its data over the link. Nothing is run only to be timed. Memory-bound operations like filtering or merging one large table stay on the Mac. Compute-heavy work spreads out.
 
 **Subinterpreters and threads.** iOS blocks child processes, so pure-Python tasks run in one subinterpreter per core, each with its own GIL. NumPy, scikit-learn and PyTorch release the GIL and run on threads.
 
