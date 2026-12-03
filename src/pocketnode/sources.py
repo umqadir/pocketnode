@@ -44,6 +44,16 @@ def app_config() -> dict:
         return {}
 
 
+def signing_expires():
+    """When the installed app's signing runs out, as a local time; None if no build recorded one."""
+    import datetime
+    try:
+        utc = datetime.datetime.fromisoformat(app_config().get("profile_expires"))
+    except (ValueError, TypeError):
+        return None
+    return utc.replace(tzinfo=datetime.timezone.utc).astimezone().replace(tzinfo=None)
+
+
 def bundle_id(sdk: str = "iphoneos", team: str | None = None, cfg: dict | None = None) -> str:
     """The app's bundle identifier.
 
@@ -303,17 +313,15 @@ class PhoneLink(Source):
     def _warn_expiry(self, ex) -> None:
         """Free Apple accounts sign for 7 days. Say so before the app stops launching."""
         import datetime
-        import json
-        try:
-            exp = json.loads((CONFIG_DIR / "app.json").read_text()).get("profile_expires")
-            left = datetime.datetime.fromisoformat(exp) - datetime.datetime.now()
-        except (OSError, ValueError, TypeError):
+        exp = signing_expires()
+        if exp is None:
             return
+        left = exp - datetime.datetime.now()
         if left < datetime.timedelta(0):
             ex._note(("expiry",), "pocketnode: the phone app's signing expired on "
-                     f"{exp[:10]}; reinstall it with `pocketnode app install`")
+                     f"{exp:%Y-%m-%d}; reinstall it with `pocketnode app install`")
         elif left < datetime.timedelta(days=2):
-            ex._note(("expiry",), f"pocketnode: the phone app's signing expires {exp[:16].replace('T', ' ')}; "
+            ex._note(("expiry",), f"pocketnode: the phone app's signing expires {exp:%Y-%m-%d %H:%M}; "
                      "`pocketnode app install` renews it (a good moment for any package changes too)")
 
     def _loop(self, ex):
@@ -446,6 +454,12 @@ def launch_failure(out: str) -> tuple[str, str | None]:
     """Why `devicectl device process launch` failed, from its output: (kind, what to tell the user).
     kind is untrusted, locked, expired, missing or other."""
     if "not been explicitly trusted" in out:
+        # iOS words an expired profile and an untrusted developer the same way.
+        import datetime
+        exp = signing_expires()
+        if exp and exp < datetime.datetime.now():
+            return "expired", (f"the phone app's signing expired on {exp:%Y-%m-%d} (a free Apple ID signs "
+                               "for 7 days); reinstall it with `pocketnode app install`")
         return "untrusted", f"the phone won't run the app until you trust the developer once: {TRUST_STEPS}"
     if "Locked" in out or "could not be, unlocked" in out:
         return "locked", "the phone is locked; unlock it"

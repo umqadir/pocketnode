@@ -245,6 +245,20 @@ def test_launch_failure_kinds():
     assert "VPN & Device Management" in sources.launch_failure(UNTRUSTED)[1]
 
 
+def test_an_expired_app_is_not_called_untrusted(monkeypatch):
+    """iOS gives one message for both; the build's recorded expiry tells them apart."""
+    monkeypatch.setattr(sources, "app_config", lambda: {"profile_expires": "2020-01-01T00:00:00"})
+    kind, why = sources.launch_failure(UNTRUSTED)
+    assert kind == "expired" and "pocketnode app install" in why and "Trust" not in why
+    monkeypatch.setattr(sources, "app_config", lambda: {"profile_expires": "2999-01-01T00:00:00"})
+    assert sources.launch_failure(UNTRUSTED)[0] == "untrusted"
+
+
+def test_a_signed_out_xcode_says_to_sign_in(tmp_path):
+    out = "X.xcodeproj: error: No Accounts: Add a new account in Accounts settings. (in target 'PocketNode')"
+    assert "add your Apple ID again" in app_mod.build_failure(out, "b", tmp_path / "log")
+
+
 def _launch_harness(launch_result, answers_after: int):
     launches, polls, said = [], [0], []
 
