@@ -1,6 +1,6 @@
 // Thin host for the pocketnode worker: embed CPython, run the worker on a
 // big-stack thread, forward lifecycle changes, and keep computing in the
-// background through a continued-processing task when the user asks.
+// background through a continued-processing task while there is work.
 
 #import "AppDelegate.h"
 #import <BackgroundTasks/BackgroundTasks.h>
@@ -63,7 +63,7 @@ static NSString *const kTaskPrefix = @"compute";
 
 @interface AppDelegate ()
 @property (strong) UILabel *statusLabel;
-@property (strong) UIButton *keepButton;
+@property (strong) UILabel *keepLabel;
 @property (strong) NSTimer *timer;
 @property (strong) BGContinuedProcessingTask *bgTask;
 @property (assign) UIBackgroundTaskIdentifier graceTask;
@@ -231,11 +231,15 @@ static void *python_main(void *ctx) {
     self.statusLabel.text = @"starting Python…";
     self.statusLabel.textColor = [UIColor colorWithWhite:0.45 alpha:1];
 
-    self.keepButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.keepButton setTitle:@"Keep computing in the background" forState:UIControlStateNormal];
-    [self.keepButton addTarget:self action:@selector(keepComputing) forControlEvents:UIControlEventTouchUpInside];
+    // Shown while iOS has agreed to let work go on after the app leaves the screen. The app asks
+    // by itself when work arrives, so there is nothing to tap.
+    self.keepLabel = [UILabel new];
+    self.keepLabel.numberOfLines = 0;
+    self.keepLabel.font = [UIFont systemFontOfSize:14];
+    self.keepLabel.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+    self.keepLabel.text = @"";
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, self.statusLabel, self.keepButton]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, self.statusLabel, self.keepLabel]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 16;
     stack.alignment = UIStackViewAlignmentLeading;
@@ -305,8 +309,8 @@ static void *python_main(void *ctx) {
 #pragma mark - Continued processing
 
 // Ask iOS to let the work continue if the user leaves the app. The worker calls
-// this when tasks arrive (and stopComputing when it has been idle), and the
-// button does the same by hand. Each request needs its own identifier under the
+// this when tasks arrive (and stopComputing when it has been idle); the store
+// edition calls it from the person's tap. Each request needs its own identifier under the
 // wildcard in Info.plist, and its handler is registered just before submitting:
 // a handler registered for the wildcard itself is never matched, and submitting
 // without a matching handler throws.
@@ -346,7 +350,7 @@ static void *python_main(void *ctx) {
     self.bgTask = nil;
     [t setTaskCompletedWithSuccess:YES];
     py_call("continued", "off");
-    [self.keepButton setTitle:@"Keep computing in the background" forState:UIControlStateNormal];
+    self.keepLabel.text = @"";
 }
 
 - (void)runContinued:(BGContinuedProcessingTask *)task {
@@ -361,11 +365,11 @@ static void *python_main(void *ctx) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground)
                 py_call("lifecycle", "background");
-            [weak.keepButton setTitle:@"Keep computing in the background" forState:UIControlStateNormal];
+            weak.keepLabel.text = @"";
         });
     };
     dispatch_async(dispatch_get_main_queue(), ^{
-        [weak.keepButton setTitle:@"Computing in the background ✓" forState:UIControlStateNormal];
+        weak.keepLabel.text = @"Keeps computing if you switch apps";
     });
 }
 

@@ -45,3 +45,30 @@ def test_blas_shim_builds(tmp_path):
     exported = subprocess.run(["nm", "-gU", str(tmp_path / f"{name}.framework" / name)],
                               capture_output=True, text=True, check=True).stdout
     assert " _dgemm\n" in exported and " _dcabs1_\n" in exported
+
+
+@needs_sdk
+def test_gpu_core_count_override_builds(tmp_path):
+    # torch 2.12+ reads "gpu-core-count" from the IORegistry unchecked; an iOS app gets null there.
+    iokit = "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit"
+    sym = "_IORegistryEntryCreateCFProperty"
+    assert sym in shims.OVERRIDES and "gpu-core-count" in shims.implementation(sym, iokit)
+    name = shims.build(iokit, [sym], "iphoneos", "17.0", tmp_path)
+    exported = subprocess.run(["nm", "-gU", str(tmp_path / f"{name}.framework" / name)],
+                              capture_output=True, text=True, check=True).stdout
+    assert f" {sym}\n" in exported
+
+
+@needs_sdk
+def test_an_overridden_symbol_is_reported_when_imported(tmp_path):
+    from pocketnode.provision import symcheck
+    symcheck.use_sdk("iphoneos")
+    src = tmp_path / "t.c"
+    src.write_text("extern void *IORegistryEntryCreateCFProperty(unsigned, void *, void *, unsigned);\n"
+                   "void *f(void) { return IORegistryEntryCreateCFProperty(0, 0, 0, 0); }\n")
+    lib = tmp_path / "libt.dylib"
+    subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", "-dynamiclib", "-framework", "IOKit",
+                    str(src), "-o", str(lib)], check=True, capture_output=True)
+    r = symcheck.analyze(str(lib), watch=shims.OVERRIDES)
+    assert [s for s, _ in r["watched"]] == ["_IORegistryEntryCreateCFProperty"]
+    assert symcheck.analyze(str(lib))["watched"] == []

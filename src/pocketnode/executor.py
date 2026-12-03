@@ -354,6 +354,15 @@ def _unwrap(fn, args):
 
 
 def _fn_identity(fn, args=()) -> tuple[str, str]:
+    i = getattr(fn, "__pocketnode_inner__", None)
+    if i is not None and len(args) > i:
+        # A wrapper that applies args[i] to the data (pandas' .pn methods): the work is that function.
+        work = args[i]
+        if callable(work):
+            key, label = _fn_identity(work, args[:1])
+            return f"{fn.__name__}>{key}", label
+        key, label = _fn_identity(fn)
+        return f"{key}[{work!r}]", f"{label} {work!r}"
     f = fn
     for _ in range(6):  # functools.partial, bound methods, sklearn's delayed wrapper, decorators
         inner = (getattr(f, "func", None) or getattr(f, "__func__", None) or getattr(f, "function", None)

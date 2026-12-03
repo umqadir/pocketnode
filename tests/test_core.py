@@ -799,3 +799,55 @@ def test_cell_task_needs_no_ipython():
     subprocess.run([sys.executable, "-c", code], check=True)
     from pocketnode.integrations import ipython
     assert ipython._run_cell.__module__ == "pocketnode.integrations.cells"
+
+
+def test_added_packages_from_another_python_are_dropped(tmp_path):
+    """The added-packages directory outlives a reinstall; an app on another Python must not see it."""
+    from pocketnode import worker
+    here = "%d.%d" % sys.version_info[:2]
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "mlx").mkdir()
+    (site / "mlx-0.1.dist-info").mkdir()
+    (site / ".python").write_text("3.1")
+    worker._keep_site_for_this_python(site)
+    assert [p.name for p in site.iterdir()] == [".python"] and (site / ".python").read_text() == here
+    (site / "kept").mkdir()
+    worker._keep_site_for_this_python(site)
+    assert (site / "kept").exists()
+    (site / ".python").unlink()  # filled before the marker existed: that was always 3.13
+    worker._keep_site_for_this_python(site)
+    assert (site / "kept").exists() == (here == "3.13")
+
+
+def test_pandas_functions_are_told_apart(ex):
+    """Each function given to a .pn method is its own work: timed, checked and kept on the Mac by itself."""
+    from pocketnode.executor import _fn_identity
+    from pocketnode.integrations import pandas as pnp
+    import pandas as pd
+    df = pd.DataFrame({"g": [1, 1, 2], "x": [1.0, 2.0, 3.0]})
+
+    def f(d):
+        return d.x.sum()
+
+    def g(d):
+        return d.x.max()
+
+    key = lambda w, fn: _fn_identity(w, (df, "g", fn) if w is pnp._apply_groups else (df, fn))[0]  # noqa: E731
+    assert key(pnp._apply_groups, f) != key(pnp._apply_groups, g)
+    assert key(pnp._call, f) != key(pnp._apply_rows, f)
+    assert key(pnp._apply_groups, "mean") != key(pnp._apply_groups, "sum")
+    assert "f (" in _fn_identity(pnp._apply_groups, (df, "g", f))[1]
+
+
+def test_pandas_transform_keeps_rows_in_place(ex):
+    import numpy as np
+    import pandas as pd
+    df = pd.DataFrame({"g": [2, 1, 2, 1, 3, 3, 1], "x": [1.0, 2, 3, 4, 5, 6, 7]}, index=[0, 0, 1, 1, 0, 5, 5])
+    want = df.groupby("g").transform("mean")
+    got = df.pn.groupby("g", executor=ex, npartitions=3).transform("mean")
+    assert got.equals(want), (got, want)
+    df2 = pd.DataFrame({"g": [1.0, np.nan, 2.0, 1.0], "x": [1.0, 2, 3, 4]})
+    want2 = df2.groupby("g").transform("sum")
+    got2 = df2.pn.groupby("g", executor=ex, npartitions=2).transform("sum")
+    assert got2.equals(want2), (got2, want2)

@@ -456,9 +456,9 @@ Everything the project pins, links to or relies on was checked against its curre
 - [M] scipy 1.18's SuperLU imports BLAS routines from Accelerate without the Fortran underscore (`dgemm`). macOS exports both names for one function (the same address); iOS exports only `dgemm_`. The module was left out and `scipy.optimize` and scikit-learn failed to import. A shim now forwards each plain name to its underscored twin.
 - [C] Before Xcode 27 the Identifier column of `devicectl list devices` held a CoreDevice identifier, not the UDID, so reading the table would find no phone on Xcode 26. Phones are now read from `--json-output`, whose fields are the same in both, with the table as a fallback. Xcode 26 itself is untested.
 - [C] CPython 3.13 is in security-only maintenance; 3.15 is the current release, and iOS builds exist for 3.14 and 3.15. pocketnode was 3.13 only on this date; 3.14 and 3.15 were added on Dec 1 (below).
-- [M] With the current versions in the iOS 27 simulator: 29 passed, 0 failed, 5 skipped (torch's GPU is off there, MLX isn't in the simulator build, polars wasn't in that environment). The device run with the current versions is recorded below when done.
+- [M] With the current versions in the iOS 27 simulator: 29 passed, 0 failed, 5 skipped (torch's GPU is off there, MLX isn't in the simulator build, polars wasn't in that environment). The device run with the current versions was on Dec 2 (below).
 
-## Python 3.14 and 3.15 — Dec 1, 2026 (Mac and the iOS 27 simulator; no device run yet)
+## Python 3.14 and 3.15 — Dec 1, 2026 (Mac and the iOS 27 simulator; the device run is the next section)
 
 pocketnode supports Python 3.13 and every release after it, and a new release is added when it comes out. The phone app is built with the same minor version as the Mac environment that runs `pocketnode setup`; there is nothing to choose. A phone whose app was built for another version gets no work, and the message says to run `pocketnode app install`.
 
@@ -468,10 +468,37 @@ pocketnode supports Python 3.13 and every release after it, and a new release is
 - [M] With one table row per version and no version-specific code, the app builds and runs in the simulator on Python 3.14.10 and 3.15.2: `pocketnode check` 30 passed, 0 failed, 4 skipped on each (the GPU and App Store items). Subinterpreters are on in both.
 - [M] Tests: 232 passed on 3.13 and on 3.14; 223 passed and 9 skipped on 3.15. The nine use PyYAML as their small compiled package and skip where it isn't compiled.
 - [M] One fault, on 3.14 and 3.15 alike: scikit-learn with `n_jobs=-1` was refused. From 3.14, multiprocessing tries `/tmp` when the temp directory is too long for a socket path, which an app's always is, and joblib reaches that code. The file guard took the trial file for a write to the Mac. It now refuses tempfile's directory trials with a plain permission error, as iOS does, and Python falls back to the app's own directory.
-- Not done: a run on the phone itself with 3.14 or 3.15 (signing, the GPU, MLX).
+- The run on the phone itself with 3.14 and 3.15 (signing, the GPU, MLX) was on Dec 2 (below).
 
 Adding a release:
 1. Add its row to `PYTHON_SUPPORTS` in `provision/tools.py` (build, size and SHA-256 of the Python-Apple-support release).
 2. Raise the upper bound of `requires-python` and run `uv lock`.
 3. Add it to the matrix in `.github/workflows/tests.yml` and to the README's requirements row.
 4. From an environment on that Python, build for the simulator and run `pocketnode check --address 127.0.0.1:7151`; then once on a phone.
+
+## Current packages and Python 3.13 to 3.15 on the phone — Dec 2, 2026 (iPhone 18 Pro, iOS 27.2.1, Xcode 27.1)
+
+Three apps were built and run on the phone, one per Python version, each from a Mac environment with numpy 2.5.5, pandas 3.1.x, scipy 1.18.1, scikit-learn 1.9.1, pyarrow 26, polars 2.2, torch 2.15.0 and MLX 0.32.5.
+
+- [M] After the fixes below, `pocketnode check` on the phone: 32 passed, 0 failed, 2 skipped (the App Store items) on Python 3.13.18, 3.14.10 and 3.15.2. Subinterpreters are on in all three; 6 pure-Python tasks run 3.1 to 3.3 times faster than one.
+- [M] torch 2.15.0 on the phone's GPU: 11 forward-op cases agree with the CPU to 3e-7 relative error, and SGD, Adam, AdamW and a small conv net train to the same loss on GPU and CPU. MLX 0.32.5: half-precision matmul 6.1 TFLOPS at 1024 and 10.6 at 4096.
+- [M] The normal app (the global environment's torch 2.11 and MLX 0.31.1, Python 3.13) was rebuilt afterwards and passes the same check.
+
+Four faults, all found by the first run and fixed:
+
+- [M] **torch 2.12 and later crash on the first matrix-times-vector on the GPU**, which a `Linear` layer's backward pass reaches. `MPSDevice::getCoreCount` reads the `gpu-core-count` property of the `AGXAccelerator` IORegistry entry and passes the result to `CFNumberGetValue` unchecked; an iOS app finds the entry but gets null for the property (crash report: `EXC_BAD_ACCESS` at 0 in `CFNumberGetValue`, called from `GemvPolicy::current`). torch's own policy code treats a count of 0 as unknown and substitutes 10. Staging now points a binary that imports `IORegistryEntryCreateCFProperty` at a shim that calls the real function and, when it returns null for that one key, returns the number 0. `shims.OVERRIDES` holds such symbols: ones iOS has, whose iOS answer the macOS code doesn't allow for.
+- [M] **MLX 0.32 built into the app failed to import** (`Library not loaded: @rpath/libjaccl.dylib`). libmlx now links a second library, libjaccl, and has no search path of its own; on macOS it is found through the path of the module that loaded libmlx. Staging resolved references only through a binary's own search paths. It now also takes the neighbour of that name. MLX added to a running app was unaffected, because that keeps the package's layout.
+- [M] **Packages added at run time outlive a reinstall**, in the app's Application Support directory. After a rebuild on another Python version the app listed the old copy as installed and it could not load. The app now records the Python version beside the added packages and empties the directory when it changes.
+- [C] **An expired free-ID profile is reported by iOS in the same words as an untrusted developer.** pocketnode told the user to trust the developer. It now compares against the expiry recorded at build time and says to reinstall. A signed-out Xcode ("No Accounts") gets its own message. After signing in again, iOS asked for the developer to be trusted once more.
+
+Not covered: Xcode 26, an iPhone other than the 18 Pro, a USB 3 cable.
+
+### Outside review of the design — Dec 2, 2026
+
+Gemini 4 Neon (high thinking) was asked three things separately: to design the system from the measurements alone, to review the code, and what a second device can do for a linear script.
+
+- [C] Designing blind, it arrived at the same core: one queue on the Mac, every free core pulls the next task, a slow phone task is run again on the Mac, inputs cached on the phone by content, a joblib backend, subinterpreters for pure Python and threads for native code. It differed in checking packages once at install where pocketnode checks each function's first result, and in keeping timings between sessions.
+- [M] Two bugs it reported were confirmed and fixed. Every `.pn` method submitted the same wrapper function, so all functions given to `groupby().apply` (or `map`, `apply`) shared one identity for timing, the first-result check and "keep it on the Mac". The identity is now the user's function. `groupby().transform` put rows back by index label, which is wrong when labels repeat; it now uses row positions.
+- [C] Its reading of the numbers: ten Mac cores and six phone cores top out near 1.35 to 1.5 times, and the measured 20 to 40% is close to that. For a linear script it sees nothing to gain from loading, cleaning, joining or one fit over a 34 MB/s cable, and advises against splitting joins, sorts or gradient boosting, or parallelising a script automatically.
+- Not yet checked: its claims of unlocked shared state in the executor, and of gaps in the finish-time estimate. Not decided: whether to keep the first-result check as it is.
+
