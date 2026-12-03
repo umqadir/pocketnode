@@ -92,3 +92,26 @@ def parallel(executor, n_jobs=None, **kwargs):
     register_parallel_backend("pocketnode", lambda **kw: PocketBackend(executor, **kw))
     with parallel_config(backend="pocketnode", n_jobs=n_jobs, **kwargs):
         yield executor
+
+
+_default = None  # the parallel_config that enable() left in place
+
+
+def enable(executor, n_jobs=None, **kwargs) -> None:
+    """Make pocketnode what joblib uses from here on in this thread, with no `with` block.
+
+    joblib applies a parallel_config as soon as it is made and keeps it until it is
+    unregistered, so this is pn.parallel() entered and not left.
+    """
+    global _default
+    disable()
+    register_parallel_backend("pocketnode", lambda **kw: PocketBackend(executor, **kw))
+    _default = parallel_config(backend="pocketnode", n_jobs=n_jobs, **kwargs)
+
+
+def disable() -> None:
+    """Undo enable(): joblib goes back to what it used before."""
+    global _default
+    if _default is not None:
+        _default.unregister()
+        _default = None

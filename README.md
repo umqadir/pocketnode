@@ -5,8 +5,8 @@ Use your iPhone as a second processor for your Mac. Plug it in and your Python (
 ```python
 import pocketnode as pn
 
-with pn.parallel():                                   # scikit-learn's n_jobs now includes the phone
-    GridSearchCV(model, grid, n_jobs=-1).fit(X, y)
+pn.enable()                                           # scikit-learn now uses the Mac's cores and the phone's
+GridSearchCV(model, grid).fit(X, y)
 
 df.pn.groupby("customer").apply(features)             # pandas, split across Mac and phone
 ```
@@ -106,12 +106,15 @@ features = transactions.pn.groupby("customer").apply(customer_features)
 coefficients = sales.pn.groupby("store").apply(fit_store)
 ```
 
-**Cross-validation and grid search.** Anything in scikit-learn that takes `n_jobs`.
+**Cross-validation and grid search.** Anything in scikit-learn that takes `n_jobs`, and anything else built on joblib. `pn.enable()` once at the top is enough: calls that leave `n_jobs` unset then use every core of both devices. `pn.disable()` undoes it.
 
 ```python
-with pn.parallel():
-    scores = cross_val_score(model, X, y, cv=10, n_jobs=-1)
+pn.enable()
+scores = cross_val_score(model, X, y, cv=10)
+forest = RandomForestClassifier(n_estimators=500).fit(X, y)
 ```
+
+To limit it to one block, use `with pn.parallel():` around the calls.
 
 **Your own loop.** Fuzzy-matching names or bootstrapping a statistic:
 
@@ -193,9 +196,9 @@ Manual placement: `ex.on("phone").submit(...)`, `@pn.runs_on("mac")`, or `with p
 
 **Cable pulled or thermal throttling.** Pull the cable and the phone's tasks finish on the Mac. When the phone reports it's getting hot, it gets less work.
 
-**Caching.** Arrays, DataFrames and PyTorch weights ship as raw buffers and cache on the phone by content, so an `X` used across 200 fits crosses the cable once. Anything 8 MB or larger is also kept on the phone's disk, so model weights and big tables survive an app restart. On an iPhone 18 Pro a 98 MB PyTorch model crossed in 3.5 s with its first task, and each task after that sent 50 KB. The disk cache uses up to a fifth of the phone's free space, capped at 50 GB, and drops the least recently used first.
+**Caching.** Arrays, DataFrames and PyTorch weights ship as raw buffers and cache on the phone by content, so an `X` used across 200 fits crosses the cable once. Anything 8 MB or larger is also kept on the phone's disk, so model weights and big tables survive an app restart. On an iPhone 18 Pro a 98 MB PyTorch model crossed in 3.5 s with its first task, and each task after that sent 50 KB. The disk cache uses up to a fifth of the phone's free space, capped at 50 GB, and drops the least recently used first. Tasks read an input of 1 MB or more straight from that one cached copy. A task that changes such an input in place is given a copy of its own, and so is every later task of that function.
 
-**Scheduling.** Tasks wait in one queue, and each Mac core and each phone core takes the next one when it's free. The phone leaves a task for the Mac when it would finish sooner there, judged from how long that function's earlier tasks took on each device and the time to send its data over the link. Nothing is run only to be timed. Memory-bound operations like filtering or merging one large table stay on the Mac. Compute-heavy work spreads out.
+**Scheduling.** Tasks wait in one queue, and each Mac core and each phone core takes the next one when it's free. The phone leaves a task for the Mac when it would finish sooner there, judged from how long that function's earlier tasks took on each device and the time to send its data over the link. A function that hasn't run on the phone yet is judged from its time on the Mac and how the phone has compared with the Mac on other functions, which pocketnode remembers between sessions along with the cable's speed. Nothing is run only to be timed. Memory-bound operations like filtering or merging one large table stay on the Mac. Compute-heavy work spreads out.
 
 **Subinterpreters and threads.** iOS blocks child processes, so pure-Python tasks run in one subinterpreter per core, each with its own GIL. NumPy, scikit-learn and PyTorch release the GIL and run on threads.
 
@@ -225,7 +228,10 @@ pocketnode check        run every feature against the phone, pass or fail per it
 pocketnode status       what's connected
 pocketnode bench        speed of the link and of the phone
 pocketnode app install  rebuild and reinstall (renews a free Apple ID's week)
+pocketnode skill        give coding agents the pocketnode skill
 ```
+
+**Coding agents.** `pocketnode skill` copies a skill file into `~/.claude/skills`, where Claude Code picks it up (`--dir` puts it in another agent's skills folder). It tells an agent which jobs gain from the phone and which don't, and which call to use for each.
 
 ## Troubleshooting
 

@@ -4,7 +4,9 @@ Scheduling in one paragraph: every task is packed once (cloudpickle, protocol 5,
 content-addressed buffers). Each free slot on each node pulls the next task it
 can run. A phone slot only takes a task when its estimated finish time beats the
 Mac's, using measured per-function compute times and link bandwidth, so
-memory-bound work stays on the Mac and heavy work spreads out. When the queue
+memory-bound work stays on the Mac and heavy work spreads out. A function that
+hasn't run on the phone yet is estimated from its Mac time and how this phone
+compares with this Mac on everything else. When the queue
 drains, idle Mac slots duplicate tasks stuck on a slow, paused, hot or vanished
 phone; the first result wins. Errors and platform misses on the phone are
 re-run on the Mac, so a result is always what the Mac would have produced.
@@ -49,6 +51,49 @@ SRC_LIMIT = 32 << 10  # bytes of source (or disassembly) sent to a store phone p
 # what it has taken every STREAM_ACK items.
 STREAM_WINDOW = 32
 STREAM_ACK = 8
+# Inputs this big or bigger reach a task as read-only views of the bytes the node already
+# holds, not as copies (joblib's own process backend draws the line at 1 MB too).
+SHARE_MIN = 1 << 20
+
+
+# ------------------------------------------------- remembered between sessions
+
+def _pair_file():
+    from .sources import CONFIG_DIR
+    return CONFIG_DIR / "pair.json"
+
+
+def _remembered(name: str, *path):
+    """What earlier sessions measured about the node called `name` (None if nothing):
+    ("speed",) is its time next to this Mac's, ("link", source) that link's bytes per second."""
+    import json
+    try:
+        v = json.loads(_pair_file().read_text())[name]
+        for k in path:
+            v = v[k]
+        return float(v) if v else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _remember(name: str, facts: dict) -> None:
+    import json
+    f = _pair_file()
+    try:
+        try:
+            all_ = json.loads(f.read_text())
+        except (OSError, ValueError):
+            all_ = {}
+        mine = all_.setdefault(name, {})
+        mine.setdefault("link", {}).update(facts.get("link", {}))
+        if "speed" in facts:
+            mine["speed"] = facts["speed"]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(all_, indent=1))
+        os.replace(tmp, f)
+    except OSError:
+        pass  # a home that can't be written to: the next session starts from the guesses
 
 
 # ------------------------------------------------------------------ records
@@ -88,7 +133,7 @@ class Task:
     packed: serialize.Packed
     future: PocketFuture
     placement: str  # auto | mac | phone | <node name>
-    ro: int | None = None  # buffers this big or bigger are shared read-only
+    ro: int | None = None  # the caller's own threshold for read-only inputs (joblib's max_nbytes)
     pure: bool = False  # only stdlib/pure-Python modules: may run in a phone subinterpreter
     weight: int = 1  # calls inside this task (a joblib batch or a map chunk); stats are per call
     cache_retries: int = 0
@@ -118,6 +163,18 @@ class Task:
     def done(self) -> bool:
         return self.future.done()
 
+    @property
+    def shared_from(self) -> int | None:
+        """Inputs this big or bigger reach the task read-only, shared with the node's cache.
+
+        A plain task gets that without asking: a node whose task turns out to write to an
+        input runs it again with copies of its own, and gives that function copies from then
+        on. An object kept on a node and a stream can't be run again, so they keep their copies.
+        """
+        if self.ro is not None:
+            return self.ro
+        return SHARE_MIN if self.kind == "task" and self.stream is None else None
+
 
 @dataclass
 class Attempt:
@@ -146,6 +203,12 @@ class FnStats:
     def get(self, key: str, kind: str) -> float | None:
         return self.t.get((key, kind))
 
+    def ratio(self, kind: str) -> float | None:
+        """How long this kind of node takes next to the Mac, over the functions timed on both (the median)."""
+        rs = sorted(t / self.t[(k, "mac")] for (k, kd), t in self.t.items()
+                    if kd == kind and self.t.get((k, "mac")))
+        return rs[len(rs) // 2] if rs else None
+
 
 # -------------------------------------------------------------------- nodes
 
@@ -170,7 +233,8 @@ class Node:
         self.mac_only_modules: dict[str, str] = {}
         self.verdicts: dict[frozenset, router.Verdict] = {}
         self.packages = {router._norm(k): v for k, v in hello.get("packages", {}).items()}
-        self.bandwidth = source.bandwidth_guess  # bytes/s, refined by measurement
+        # bytes/s: what this link measured last time, else the source's guess; refined as tasks run
+        self.bandwidth = _remembered(self.name, "link", type(source).__name__) or source.bandwidth_guess
         self.latency = source.latency_guess
         self.bytes_sent = 0
         self.lost_as_crash = False
@@ -268,8 +332,11 @@ class Node:
         if t.pure:
             header["pure"] = 1
             header["mods"] = sorted(t.packed.modules - router.IGNORE)
-        if t.ro is not None:
-            header["ro"] = t.ro
+        share = t.shared_from
+        if share is not None:
+            header["ro"] = share
+            if t.ro is None:
+                header["cow"] = 1  # if it writes to one of those inputs, run it again with copies
         if t.packed.pins:
             header["pins"] = list(t.packed.pins)
         self.conn.send(header, [t.packed.data, *inline])
@@ -386,6 +453,7 @@ class PocketExecutor(Executor):
                  auto_add: bool = True):
         self.session = uuid.uuid4().hex
         self.auto_add = auto_add
+        self._remembered_at = 0.0
         self._adding: set[str] = set()  # distributions already offered or added
         self.default_placement = placement
         self.strict = strict
@@ -958,7 +1026,8 @@ class PocketExecutor(Executor):
             # task's own writable copy; sending something it can't hold would
             # get the app killed instead of answered. A pinned object it doesn't
             # hold yet counts once (its copy is shared).
-            need = sum(b.nbytes * (1 if task.ro is not None and b.nbytes >= task.ro else 2)
+            share = task.shared_from
+            need = sum(b.nbytes * (1 if share is not None and b.nbytes >= share else 2)
                        for b in task.packed.buffers)
             need += sum(p_.nbytes for k, p_ in task.packed.pins.items() if k not in node.kept)
             avail = node.state.get("avail_mem")
@@ -989,6 +1058,12 @@ class PocketExecutor(Executor):
 
     def _estimate(self, task: Task, node: Node) -> float | None:
         c = self.stats.get(task.fn_key, node.kind)
+        if c is None and node.kind != "mac":
+            # Not run there yet: its Mac time, scaled by how this phone compares with this Mac
+            # on the functions timed on both (this session's, else what earlier sessions found).
+            mac = self.stats.get(task.fn_key, "mac")
+            if mac is not None:
+                c = mac * (self.stats.ratio(node.kind) or _remembered(node.name, "speed") or 1.0)
         if c is None:
             return None
         tc, _ = node.transfer_cost(task)
@@ -1380,6 +1455,20 @@ class PocketExecutor(Executor):
         moved = att.task.future.placement.transfer_bytes + result_bytes
         if wire > 0 and moved > 4 << 20:
             node.bandwidth = 0.7 * node.bandwidth + 0.3 * (moved / wire)
+        self._remember(node)
+
+    def _remember(self, node: Node, every: float = 10.0) -> None:
+        """Keep what this session measured about a phone for the next one: its speed next to
+        this Mac and its link's bandwidth. Written at most every `every` seconds."""
+        now = time.monotonic()
+        if now - self._remembered_at < every:
+            return
+        self._remembered_at = now
+        facts = {"link": {type(node.source).__name__: round(node.bandwidth)}}
+        r = self.stats.ratio(node.kind)
+        if r is not None:
+            facts["speed"] = round(r, 3)
+        _remember(node.name, facts)
 
     def _missing(self, package: str, task: Task, node: Node | None = None) -> None:
         """A compiled package kept a task off the phone: add it in the background (or offer to), once."""

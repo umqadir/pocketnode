@@ -5,6 +5,10 @@ import pytest
 # Progress lines go to the terminal running the tests; keep the suite's output as it was.
 # (tests/test_progress.py turns them on for the reporters it checks.)
 os.environ["POCKETNODE_QUIET"] = "1"
+# Nothing the tests learn or save goes into the real ~/.pocketnode.
+import tempfile  # noqa: E402
+
+os.environ.setdefault("POCKETNODE_HOME", tempfile.mkdtemp(prefix="pn-test-home-"))
 
 
 # PyYAML is the tests' small compiled package. On a Python it has no binary wheel for yet
