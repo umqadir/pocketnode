@@ -197,6 +197,7 @@ class Worker:
             os.chdir(cwd)
         self.subpool = None
         self.no_sub: dict[str, int] = {}
+        self.writes: set = set()  # functions that wrote to an input they were given read-only: they get copies
         self.sub_fallbacks: dict[str, str] = {}  # why a function left the subinterpreters (diagnostics)
         if self.phone and subinterp.AVAILABLE and os.environ.get("POCKETNODE_SUBINTERPRETERS", "1") != "0" \
                 and getattr(sys, "_is_gil_enabled", lambda: True)():
@@ -855,9 +856,13 @@ class Worker:
         out_bufs: list = []
         try:
             held = self.store.get(hashes)
-            # Each task gets its own writable copies unless the caller allowed
-            # sharing read-only views (joblib passes read-only memmaps anyway).
+            # Inputs of `ro` bytes and more are read-only views of the cached bytes, shared by
+            # every task that uses them; smaller ones are the task's own writable copies. A
+            # function seen writing to a shared input ("cow" tasks, below) gets copies of all.
+            fk = msg.get("fk")
             ro = msg.get("ro")
+            if msg.get("cow") and fk in self.writes:
+                ro = None
             copied = sum(len(b) for b in held if ro is None or len(b) < ro)
             avail = device.available_memory()
             if avail and copied > avail - (256 << 20):
@@ -866,7 +871,6 @@ class Worker:
             views = [memoryview(b).toreadonly() if ro is not None and len(b) >= ro else bytearray(b)
                      for b in held]
             t1 = time.perf_counter()
-            fk = msg.get("fk")
             if self.subpool is not None and msg.get("pure") and self.no_sub.get(fk, 0) < 2:
                 done = self._run_sub(msg, payload, views, header, t0, t1)
                 if done is not None:
@@ -892,6 +896,11 @@ class Worker:
                 except BaseException as exc:  # noqa: BLE001 - shipped back to the Mac
                     value, raised = None, exc
             trip = guards.end_task()
+            if ro is not None and msg.get("cow") and trip is None and _wrote_to_shared(raised):
+                # It changes an input in place, which is its right: run it again on copies of its own.
+                with self._lock:
+                    self.writes.add(fk)
+                return self._run(msg, payload)
             t3 = time.perf_counter()
             missing = self._missing_from(raised)
             if trip is not None or isinstance(raised, Unavailable) or missing:
@@ -1138,6 +1147,23 @@ def _importable(p: Path) -> str | None:
     if p.name.endswith((".py", ".so")):
         return p.name.split(".")[0]
     return None
+
+
+def _wrote_to_shared(exc: BaseException | None) -> bool:
+    """Did a task fail because it wrote to an input it was handed read-only?
+
+    numpy says "assignment destination is read-only" or "output array is read-only", Cython
+    "buffer source array is read-only", numba "readonly array". A wrong yes costs one more
+    run with copies, which is how every task ran before inputs were shared.
+    """
+    seen = 0
+    while exc is not None and seen < 8:
+        if not isinstance(exc, OSError):  # (a read-only file system is something else)
+            text = str(exc).lower()
+            if "read-only" in text or "readonly" in text or "not writeable" in text or "not writable" in text:
+                return True
+        exc, seen = exc.__cause__ or exc.__context__, seen + 1
+    return False
 
 
 def _format_exc(exc: BaseException) -> str:

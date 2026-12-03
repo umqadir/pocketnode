@@ -453,3 +453,14 @@ def test_the_phone_python_follows_the_mac():
     assert tools.PYTHON_SUPPORT["python"] == here and wheels.PYTHON == here
     for v, p in tools.PYTHON_SUPPORTS.items():
         assert p["url"].endswith(f"/{v}-{p['build']}/Python-{v}-iOS-support.{p['build']}.tar.gz") and len(p["sha256"]) == 64
+
+
+def test_skill_command_installs_a_valid_skill(tmp_path, capsys):
+    from pocketnode import cli
+    cli.main(["skill", "--dir", str(tmp_path)])
+    f = tmp_path / "pocketnode" / "SKILL.md"
+    assert capsys.readouterr().out.strip() == str(f)
+    head = f.read_text().split("---")[1]
+    fields = dict(line.split(": ", 1) for line in head.strip().splitlines())
+    assert fields["name"] == "pocketnode" == f.parent.name  # the name must match its folder
+    assert 0 < len(fields["description"]) <= 1024

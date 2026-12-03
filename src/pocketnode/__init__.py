@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 import os
 
-__all__ = ["connect", "current", "parallel", "placement", "runs_on", "packages", "PocketExecutor",
+__all__ = ["connect", "current", "parallel", "enable", "disable", "placement", "runs_on", "packages", "PocketExecutor",
            "PocketFuture", "Placement", "PlacementError", "Unavailable", "NodeLost", "RemoteObject", "RemoteStream"]
 
 # Loaded on first use, so `import pocketnode` stays cheap: workers and the
@@ -122,6 +122,30 @@ def parallel(executor: "PocketExecutor | None" = None, **kwargs):
     """joblib context: `with pn.parallel(): GridSearchCV(..., n_jobs=-1).fit(X, y)`."""
     from .integrations.joblib_backend import parallel as _p
     return _p(executor or current(), **kwargs)
+
+
+def enable(executor: "PocketExecutor | None" = None, **kwargs) -> "PocketExecutor":
+    """Use the Mac's cores and the phone for scikit-learn (and anything else built on joblib)
+    from here on, with no `with` block and no n_jobs:
+
+        import pocketnode as pn
+        pn.enable()
+        RandomForestClassifier(n_estimators=500).fit(X, y)   # trees fit on every core of both
+        cross_val_score(model, X, y, cv=10)                   # folds too
+
+    Calls that pass their own n_jobs keep it. pn.disable() goes back to joblib's default.
+    It applies to the thread that calls it (joblib keeps its setting per thread).
+    """
+    from .integrations.joblib_backend import enable as _e
+    ex = executor or current()
+    _e(ex, **kwargs)
+    return ex
+
+
+def disable() -> None:
+    """Undo pn.enable()."""
+    from .integrations.joblib_backend import disable as _d
+    _d()
 
 
 def load_ipython_extension(ip):

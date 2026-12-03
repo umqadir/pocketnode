@@ -310,6 +310,97 @@ def test_joblib_large_arrays_read_only_like_joblib(ex):
     assert flags == [False, False]
 
 
+def test_enable_makes_plain_joblib_calls_use_the_pool(ex):
+    pytest.importorskip("joblib")
+    from joblib import Parallel, delayed
+    from joblib.parallel import get_active_backend
+
+    before = type(get_active_backend()[0]).__name__
+    assert pn.enable(ex) is ex
+    try:
+        n0 = len(ex.history)
+        assert type(get_active_backend()[0]).__name__ == "PocketBackend"
+        # No n_jobs and no `with`: what a scikit-learn estimator left at its defaults does.
+        assert Parallel()(delayed(pow)(i, 2) for i in range(40)) == [i * i for i in range(40)]
+        assert len(ex.history) > n0, "nothing went through pocketnode"
+    finally:
+        pn.disable()
+    assert type(get_active_backend()[0]).__name__ == before
+
+
+def test_big_inputs_are_shared_and_a_task_that_writes_gets_its_own_copy(ex):
+    x = np.zeros(300_000)  # 2.4 MB: every task sees the one copy its node holds, read-only
+
+    def writeable(a):
+        return bool(a.flags.writeable), float(a.sum())
+
+    def bump(a, k):
+        a += k  # in place, as it may with a process pool
+        return float(a.sum())
+
+    for where in ("phone", "mac"):
+        on = ex.on(where)
+        assert on.submit(writeable, x).result(timeout=30) == (False, 0.0)
+        # Each call starts from zeros: none sees what another wrote, and none fails.
+        assert [on.submit(bump, x, k).result(timeout=30) for k in (1, 2, 3)] == [3e5, 6e5, 9e5]
+        assert on.submit(writeable, x).result(timeout=30) == (False, 0.0)
+    assert not x.any()
+
+
+def test_read_only_write_errors_are_recognised():
+    from pocketnode.worker import _wrote_to_shared
+    a = np.zeros(3)
+    a.flags.writeable = False
+    with pytest.raises(ValueError) as e:
+        a[0] = 1
+    assert _wrote_to_shared(e.value)
+    wrapped = RuntimeError("fit failed")
+    wrapped.__cause__ = e.value
+    assert _wrote_to_shared(wrapped)
+    assert not _wrote_to_shared(ValueError("x and y differ in length"))
+    assert not _wrote_to_shared(OSError(30, "Read-only file system"))
+    assert not _wrote_to_shared(None)
+
+
+def test_a_function_new_to_the_phone_is_estimated_from_its_mac_time(ex, monkeypatch):
+    import types
+    from pocketnode import executor as E
+
+    s = E.FnStats()
+    assert s.ratio("phone") is None
+    for key, mac, ph in (("f", 1.0, 2.0), ("g", 1.0, 0.5), ("h", 1.0, 0.8)):
+        s.add(key, "mac", mac)
+        s.add(key, "phone", ph)
+    s.add("mac-only", "mac", 1.0)
+    assert s.ratio("phone") == 0.8  # the median of the functions timed on both
+
+    node = phone(ex)
+    task = types.SimpleNamespace(fn_key="never-run-on-the-phone", weight=1,
+                                 packed=types.SimpleNamespace(data=b"", buffers=[], hashes=[]))
+    monkeypatch.setattr(ex, "stats", s)
+    assert ex._estimate(task, node) is None  # no timing anywhere yet
+    s.add("never-run-on-the-phone", "mac", 2.0)
+    assert ex._estimate(task, node) == pytest.approx(2.0 * 0.8 + node.latency)
+    # Nothing timed on both in this session: what an earlier session found for this phone.
+    fresh = E.FnStats()
+    fresh.add("never-run-on-the-phone", "mac", 2.0)
+    monkeypatch.setattr(ex, "stats", fresh)
+    monkeypatch.setattr(E, "_remembered", lambda name, *path: 1.5 if path == ("speed",) else None)
+    assert ex._estimate(task, node) == pytest.approx(2.0 * 1.5 + node.latency)
+
+
+def test_what_a_session_measured_is_kept_for_the_next(tmp_path, monkeypatch):
+    from pocketnode import executor as E
+    monkeypatch.setattr(E, "_pair_file", lambda: tmp_path / "pair.json")
+    assert E._remembered("iPhone19,2", "speed") is None
+    E._remember("iPhone19,2", {"speed": 0.9, "link": {"PhoneLink": 210e6}})
+    E._remember("iPhone19,2", {"link": {"Address": 12e6}})  # another link to the same phone
+    assert E._remembered("iPhone19,2", "speed") == 0.9
+    assert E._remembered("iPhone19,2", "link", "PhoneLink") == 210e6
+    assert E._remembered("iPhone19,2", "link", "Address") == 12e6
+    assert E._remembered("another phone", "speed") is None
+
+
 def test_pandas_accessor_equals_pandas(ex):
     pd = pytest.importorskip("pandas")
     rng = np.random.default_rng(3)
