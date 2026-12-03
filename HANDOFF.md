@@ -143,7 +143,7 @@ Findings (sources in RESEARCH-NOTES.md):
 **Agreed plan (non-blue-sky):**
 - Torch inference on the phone via ExecuTorch (XNNPACK / Core ML / MLX) and via Core ML directly.
 - Model capture on the Mac, with automatic fallback when export fails.
-- **The first run of any new path is numerically checked against the Mac on a sample, within a tolerance,** before it's trusted. The decision is cached.
+- **Each package on the phone is numerically compared with the Mac's, within a tolerance, when the app is installed.** Results aren't checked while user code runs (the user's decision, Dec 2, 2026: correctness is established up front, and anything that fails there is kept on the Mac).
 - Build MLX Python for iOS ourselves (feasible build work), so the same `mlx` code runs on Mac and phone GPU.
 - Build ExecuTorch Python runtime bindings for iOS (no torch dependency at runtime).
 

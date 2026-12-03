@@ -888,7 +888,7 @@ def test_review_holds_user_code_until_allowed(reviewing, tmp_path, monkeypatch):
     sw = reviewing
     said = []
     monkeypatch.setattr(ex_mod.log, "info", lambda text, *a: said.append(text))
-    ex = pn.PocketExecutor(notes=True, auto_add=False, verify=False)
+    ex = pn.PocketExecutor(notes=True, auto_add=False)
     mac = sources.LocalWorkers(1)
     src = sources.Address(f"127.0.0.1:{sw.port}", token="unused", retry=0.3, credentials=_cred(sw))
     for s in (mac, src):

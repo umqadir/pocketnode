@@ -20,7 +20,7 @@ df.pn.groupby("customer").apply(features)             # pandas, split across Mac
 | **Phone hardware** | all six CPU cores, the GPU via PyTorch (`"mps"`) and MLX, and about 6 GB of memory |
 | **Models and state** | weights cross the cable once and stay cached on the phone. Pin a model so every task reuses the loaded copy, keep an object on the phone between calls, and stream results back as they're produced. |
 | **Package versions** | the phone runs the same builds installed on your Mac, so there is no second environment to keep in sync |
-| **Correctness** | phone results are checked against the Mac, and tasks the phone can't run fall back to the Mac |
+| **Correctness** | each package on the phone is compared with the Mac's when the app is installed, and tasks the phone can't run fall back to the Mac |
 | **Connection** | USB cable, or Wi-Fi if you turn it on. Code and data stay between your Mac and your phone. |
 
 ## Benchmarks
@@ -174,12 +174,12 @@ Manual placement: `ex.on("phone").submit(...)`, `@pn.runs_on("mac")`, or `with p
 
 ## Correctness
 
-- **First call is checked.** The Mac runs each function's first task too and compares outputs within floating-point tolerance. If they differ, you get the Mac's answer and that function stays on the Mac.
+- **Packages are tested when they're installed.** `pocketnode setup` and every `pocketnode app install` run numpy, pandas, scipy, scikit-learn, pyarrow, polars, PyTorch and MLX on the phone and compare the answers with the Mac's. Nothing is run twice while your code runs. If a package fails, the output names the command that takes it off the phone, and work that needs it runs on the Mac.
 - **Errors are confirmed.** Exceptions on the phone are re-run on the Mac before you see them.
 - **Unsupported tasks stay on the Mac.** Tasks that read files on your Mac or start processes run locally, along with anything needing a library the phone can't load.
 - **Disconnects don't drop work.** Unplug the phone, lock it, or let it get hot and its work finishes on the Mac.
 - **Forced placement fails loudly.** `ex.on("phone")` raises `PlacementError` if the phone can't run the task.
-- **Kept objects and streams run in one place.** They aren't checked against the Mac or moved. If the phone goes away their calls raise `NodeLost`, and the next call rebuilds the object.
+- **Kept objects and streams run in one place.** They aren't moved. If the phone goes away their calls raise `NodeLost`, and the next call rebuilds the object.
 
 ## How it works
 

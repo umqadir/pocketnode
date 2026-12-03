@@ -229,7 +229,7 @@ def package_module(top: str) -> tuple[dict, bytes | None]:
 
 
 # Modules only the Mac side uses. check.py's tasks travel by value, so it counts too.
-_MAC_ONLY = {"cli.py", "sources.py", "check.py", "progress.py", "usbmux.py", "router.py", "verify.py"}
+_MAC_ONLY = {"cli.py", "sources.py", "check.py", "progress.py", "usbmux.py", "router.py"}
 
 
 @lru_cache(maxsize=1)

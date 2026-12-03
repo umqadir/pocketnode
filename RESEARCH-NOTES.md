@@ -381,7 +381,7 @@ The sideloaded app runs whatever its Mac sends, silently. That is the one thing 
 - The app also runs code typed on the phone ("Try it on this iPhone"), so it is useful, and reviewable, with no Mac.
 
 ### Version policy
-- The sideloaded phone runs the Mac's own binaries, so versions always match. The store phone has a fixed set, so they often won't. A compiled package is used on the store phone only when the Mac has the same release (major.minor.patch); otherwise the task runs on the Mac and the note says which version would match. The first-result check against the Mac still applies on top.
+- The sideloaded phone runs the Mac's own binaries, so versions always match. The store phone has a fixed set, so they often won't. A compiled package is used on the store phone only when the Mac has the same release (major.minor.patch); otherwise the task runs on the Mac and the note says which version would match. (The first-result check against the Mac that then applied on top was removed on Dec 2, 2026.)
 
 ### What was built and measured (iOS 27 simulator and static checks; no device, no signing, no submission)
 - [M] pandas 3.1.1 cross-compiles for iOS with cibuildwheel 4.3.5 (Python-Apple-support 3.13-b18, Cython 3.3.1, meson 1.12.1, Xcode 27.1): both wheels (device and arm64 simulator) in 249 s. Three things were in the way. cibuildwheel wants the python.org framework install; any CPython 3.13 works as the build-side interpreter. pandas' build imports numpy to find its headers, and an iOS numpy can't be imported on the Mac; the headers are located without importing it. BeeWare's iOS numpy headers pull in `MacTypes.h`, whose `nil` macro breaks a C++ struct field of that name in pandas. The recipe is `src/pocketnode/ios/Store/wheels/` (`pocketnode app wheel NAME VERSION`).
@@ -500,5 +500,16 @@ Gemini 4 Neon (high thinking) was asked three things separately: to design the s
 - [C] Designing blind, it arrived at the same core: one queue on the Mac, every free core pulls the next task, a slow phone task is run again on the Mac, inputs cached on the phone by content, a joblib backend, subinterpreters for pure Python and threads for native code. It differed in checking packages once at install where pocketnode checks each function's first result, and in keeping timings between sessions.
 - [M] Two bugs it reported were confirmed and fixed. Every `.pn` method submitted the same wrapper function, so all functions given to `groupby().apply` (or `map`, `apply`) shared one identity for timing, the first-result check and "keep it on the Mac". The identity is now the user's function. `groupby().transform` put rows back by index label, which is wrong when labels repeat; it now uses row positions.
 - [C] Its reading of the numbers: ten Mac cores and six phone cores top out near 1.35 to 1.5 times, and the measured 20 to 40% is close to that. For a linear script it sees nothing to gain from loading, cleaning, joining or one fit over a 34 MB/s cable, and advises against splitting joins, sorts or gradient boosting, or parallelising a script automatically.
-- Not yet checked: its claims of unlocked shared state in the executor, and of gaps in the finish-time estimate. Not decided: whether to keep the first-result check as it is.
+- Not yet checked: its claims of unlocked shared state in the executor, and of gaps in the finish-time estimate. Decided the same day: the first-result check is gone (next section).
+
+### The first-result check was removed — Dec 2, 2026
+
+Until this date the first task of every function that ran on the phone was also run on the Mac and the two results compared; a difference kept that function on the Mac. The user's decision: a compute node whose answers have to be re-checked while it works is a design failure, so correctness is established before any user code runs, errors reach the user as ordinary Python exceptions, and anything known not to work on the phone is kept on the Mac up front.
+
+- [M] In every device run recorded in this file the check never found a difference. Every fault found on the phone was a crash or an import error.
+- The phone runs the Mac's own arm64 machine code. What differs is the system libraries underneath (Accelerate, libc++, Metal), so a package either loads and computes as on the Mac or fails to load or crashes.
+- What tests correctness now: `pocketnode check` compares numpy, pandas, scipy, scikit-learn, pyarrow, polars, PyTorch (CPU and GPU) and MLX on the phone with the Mac's answers. `pocketnode setup` runs it, and `pocketnode app install` runs those package comparisons after every install, since an install is when the phone's copy of a package changes. A failure prints the command that takes the package off the phone.
+- Removed: `pn.connect(verify=...)`, `verify.py`, the Mac copy of each first task, and the note about functions that give a different result on every run (they used to run three times).
+- Kept: an exception raised on the phone in automatic placement is run again on the Mac before the user sees it. This costs nothing when no error occurs.
+- Not covered by a comparison: a compiled package outside that list. It gets the static symbol check at staging and an import on the phone, which catch what has gone wrong so far.
 

@@ -180,11 +180,29 @@ def cmd_app(args):
             except RuntimeError as e:
                 raise SystemExit(str(e))
             print("installed and launched")
+            if not args.sim:
+                raise SystemExit(_compare_packages())
     elif args.action == "launch":
         from .sources import launch_app
         why = launch_app(app.device_udid())
         if why:
             raise SystemExit(why)
+
+
+def _compare_packages() -> int:
+    """After an install the phone has new copies of the packages: compare their answers with this Mac's."""
+    import pocketnode as pn
+
+    from . import check
+    ex = pn.connect(mac_workers=0, notes=False)
+    try:
+        if not ex.wait_for("phone", 60):
+            print("the app hasn't connected, so its packages weren't compared with this Mac's; "
+                  "`pocketnode check` does that once it has")
+            return 0
+        return check.packages(ex)
+    finally:
+        ex.shutdown(wait=False)
 
 
 def cmd_setup(args):
@@ -312,7 +330,7 @@ def main(argv=None) -> None:
 
     p = sub.add_parser("check")
     conn(p)
-    p.add_argument("--quick", action="store_true", help="smaller sizes; skip torch and GridSearchCV")
+    p.add_argument("--quick", action="store_true", help="smaller sizes; skip GridSearchCV")
     p.set_defaults(fn=cmd_check)
 
     p = sub.add_parser("experiments")

@@ -357,49 +357,6 @@ def test_results_held_across_disconnect(tmp_path):
         proc.kill()
 
 
-def test_first_phone_result_verified_against_mac(ex):
-    # Same answer everywhere: the phone's results are trusted after one check.
-    futs = [ex.submit(lambda x: (np.arange(1000.0) * x).sum(), i) for i in range(30)]
-    assert [f.result() for f in futs] == [float((np.arange(1000.0) * i).sum()) for i in range(30)]
-
-
-def test_phone_result_that_differs_is_replaced_by_macs(ex):
-    def answer():
-        import sys
-        return 41.0 if sys.prefix.endswith(".phone-sim") else 42.0
-
-    futs = [ex.submit(answer) for _ in range(12)]
-    assert all(f.result() == 42.0 for f in futs)
-
-
-def test_nondeterministic_function_still_uses_phone(ex):
-    def noisy():
-        import random
-        return random.random()
-
-    futs = [ex.submit(noisy) for _ in range(20)]
-    assert all(0 <= f.result() < 1 for f in futs)
-
-
-def test_verification_ignores_fields_that_vary_but_checks_the_rest(ex):
-    # Like scikit-learn's _fit_and_score: timings differ on every run, scores must not.
-    def timed_ok(i):
-        import time
-        time.sleep(0.05)  # long enough that two Mac workers can't finish all of them before the phone takes one
-        return {"fit_time": time.perf_counter(), "score": i * 2.0}
-
-    def timed_wrong(i):
-        import sys
-        import time
-        return {"fit_time": time.perf_counter(), "score": 41.0 if sys.prefix.endswith(".phone-sim") else 42.0}
-
-    futs = [ex.submit(timed_ok, i) for i in range(60)]
-    assert [f.result()["score"] for f in futs] == [i * 2.0 for i in range(60)]
-    assert any(f.placement.kind == "phone" for f in futs), "a function with a timing field still uses the phone"
-    futs = [ex.submit(timed_wrong, i) for i in range(12)]
-    assert all(f.result()["score"] == 42.0 for f in futs)
-
-
 def test_batches_are_identified_by_the_function_inside():
     pytest.importorskip("joblib")
     from joblib import delayed
@@ -787,6 +744,19 @@ def test_acceptance_check_runs_against_the_stand_in():
     failed = [(name, detail) for name, ok, detail in results if ok is False]
     assert not failed, failed
     assert sum(ok is True for _, ok, _ in results) >= 12
+
+
+def test_a_failed_package_comparison_says_how_to_keep_it_on_the_mac(monkeypatch, capsys):
+    from pocketnode import check
+
+    def differs(ex, quick):
+        raise AssertionError("phone 1.0 != Mac 2.0")
+
+    monkeypatch.setattr(check, "CHECKS", [("numpy linear algebra", differs), ("map equals builtin map", differs)])
+    assert check.packages(None) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  numpy linear algebra" in out and "pocketnode packages remove --bundle numpy" in out
+    assert "map equals builtin map" not in out  # only the package comparisons run after an install
 
 
 def test_cell_task_needs_no_ipython():

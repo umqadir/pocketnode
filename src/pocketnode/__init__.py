@@ -69,7 +69,7 @@ def _setup_logging() -> None:
 
 def connect(*addresses: str, mac_workers: int | None = None, phone: bool = True, udid: str | None = None,
             placement: str = "auto", strict: bool = False, version_policy: str | None = None,
-            speculate: bool = True, notes: bool = True, verify: bool = True, wait: float | None = None,
+            speculate: bool = True, notes: bool = True, wait: float | None = None,
             simulate_phone: bool | str = False, auto_add: bool = True) -> "PocketExecutor":
     """Start an executor that pools this Mac's cores and the phone.
 
@@ -81,7 +81,6 @@ def connect(*addresses: str, mac_workers: int | None = None, phone: bool = True,
         "minor" (same major.minor), "release" (same major.minor.patch), "exact" or "any".
         None (the default) means "minor", or "release" for a phone whose package set is
         fixed (the App Store edition).
-    verify: check each function's first phone result against the Mac before trusting it.
     wait: seconds to wait for the phone to connect before returning.
     simulate_phone: run a local stand-in that behaves like the phone (a path to
         a Python interpreter whose environment mimics the phone's, or True).
@@ -94,7 +93,7 @@ def connect(*addresses: str, mac_workers: int | None = None, phone: bool = True,
 
     _setup_logging()
     ex = PocketExecutor(placement=placement, strict=strict, version_policy=version_policy,
-                        speculate=speculate, notes=notes, verify=verify, auto_add=auto_add)
+                        speculate=speculate, notes=notes, auto_add=auto_add)
     n = os.cpu_count() if mac_workers is None else mac_workers
     if n:
         ex.add_source(LocalWorkers(n))

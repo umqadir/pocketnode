@@ -172,7 +172,7 @@ def _t_torch():
         loss = ((m(X) - y) ** 2).mean()
         loss.backward()
         opt.step()
-    return float(loss), [p.detach().flatten().tolist() for p in m.parameters()]
+    return float(loss.detach()), [p.detach().flatten().tolist() for p in m.parameters()]
 
 
 def _t_torch_gpu():
@@ -545,11 +545,9 @@ def pandas_accessor(ex, quick):
     rng = np.random.default_rng(3)
     df = pd.DataFrame({"g": rng.integers(0, 20, 3000), "x": rng.normal(size=3000)})
     f, g, n0 = (lambda d: d.x.abs().sum()), (lambda v: v * 3), len(ex.history)
-    import warnings
-    with warnings.catch_warnings():  # pandas warns that groupby().apply will stop passing the grouping column
-        warnings.simplefilter("ignore")
-        _expect(df.pn.groupby("g", executor=ex).apply(f).equals(df.groupby("g").apply(f)), "groupby().apply differs")
-        _expect(df.x.pn.map(g, executor=ex).equals(df.x.map(g)), "Series.pn.map differs")
+    want = df.groupby("g").apply(f, include_groups=False)  # (pandas 2 warns in every worker without it)
+    _expect(df.pn.groupby("g", executor=ex).apply(f, include_groups=False).equals(want), "groupby().apply differs")
+    _expect(df.x.pn.map(g, executor=ex).equals(df.x.map(g)), "Series.pn.map differs")
     return f"groupby().apply and Series.map equal pandas; {_ran(ex, n0)}"
 
 
@@ -716,7 +714,18 @@ CHECKS = [
     ("store: install is refused", store_install_refused),
     ("store: code is visible", store_code_visible),
 ]
-SLOW = {"torch training (after pure)", "joblib GridSearchCV"}  # skipped with quick=True
+SLOW = {"joblib GridSearchCV"}  # skipped with quick=True
+# The items that compare a package's answers on the phone with this Mac's, and the package each
+# one tests. Nothing checks results while your code runs, so these are where a package that
+# misbehaves on the phone is caught: at setup and after every install, which is when the phone's
+# copy of a package changes.
+PACKAGE_OF = {
+    "numpy linear algebra": "numpy", "pandas groupby": "pandas", "scipy optimize": "scipy",
+    "scikit-learn fit n_jobs=-1": "scikit-learn", "pyarrow parquet in memory": "pyarrow",
+    "polars lazy query": "polars", "torch training (after pure)": "torch",
+    "torch on the phone's GPU": "torch", "MLX on the phone's GPU": "mlx",
+}
+_GPU_OFF = {"torch on the phone's GPU": "`pocketnode app install --no-torch-mps` turns torch's GPU off on the phone"}
 LABEL = {True: "PASS", False: "FAIL", None: "SKIP"}
 
 
@@ -738,14 +747,21 @@ def _one(fn, ex, quick) -> tuple[bool | None, str]:
     return box.get("r", (False, f"timed out after {CHECK_TIMEOUT} s"))
 
 
-def run(ex, quick: bool = False) -> list[tuple[str, bool | None, str]]:
-    """Run every item, printing each as it finishes; (name, passed, detail), passed None for a skip."""
-    width = max(len(n) for n, _ in CHECKS)
+def run(ex, quick: bool = False, only=None) -> list[tuple[str, bool | None, str]]:
+    """Run every item (or the ones named in `only`), printing each as it finishes;
+    (name, passed, detail), passed None for a skip."""
+    items = [(n, fn) for n, fn in CHECKS if only is None or n in only]
+    width = max(len(n) for n, _ in items)
     results = []
-    for name, fn in CHECKS:
+    for name, fn in items:
         ok, detail = (None, "skipped with --quick") if quick and name in SLOW else _one(fn, ex, quick)
         results.append((name, ok, detail))
         print(f"{LABEL[ok]}  {name:<{width}}  {detail}", flush=True)
+        if ok is False and name in PACKAGE_OF:
+            d = PACKAGE_OF[name]
+            print(f"      Don't use {d} on the phone until this passes. "
+                  + _GPU_OFF.get(name, f"`pocketnode packages remove --bundle {d}` takes it off the phone") +
+                  ", and work that needs it runs on the Mac.", flush=True)
     p, f = sum(r[1] is True for r in results), sum(r[1] is False for r in results)
     print(f"{p} passed, {f} failed, {len(results) - p - f} skipped", flush=True)
     return results
@@ -758,3 +774,9 @@ def main(ex, quick: bool = False) -> int:
           f"{h['slots']} slots, {len(h.get('packages', {}))} packages"
           + (", App Store edition (fixed package set)" if h.get("edition") == "store" else ""), flush=True)
     return 1 if any(ok is False for _, ok, _ in run(ex, quick)) else 0
+
+
+def packages(ex) -> int:
+    """The package comparisons alone, for after an install. Returns 1 if any failed."""
+    print("comparing the phone's packages with this Mac's", flush=True)
+    return 1 if any(ok is False for _, ok, _ in run(ex, only=PACKAGE_OF)) else 0
