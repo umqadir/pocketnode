@@ -91,8 +91,6 @@ class Task:
     ro: int | None = None  # buffers this big or bigger are shared read-only
     pure: bool = False  # only stdlib/pure-Python modules: may run in a phone subinterpreter
     weight: int = 1  # calls inside this task (a joblib batch or a map chunk); stats are per call
-    shadow: bool = False  # the Mac's copy of a task whose phone result is being verified
-    verifying: bool = False  # its phone result is waiting for the Mac's
     cache_retries: int = 0
     crashes: int = 0  # times the node running it went away mid-task
     eligible: dict = field(default_factory=dict)  # node id -> True, once checked
@@ -340,7 +338,7 @@ def attach(ex: "PocketExecutor", sock, source: Source, token: str) -> Node | Non
 def _unwrap(fn, args):
     """Look through batching wrappers: (the function doing the work, calls in this task, its args).
 
-    A joblib batch and a map() chunk are containers. Timing, verification and
+    A joblib batch and a map() chunk are containers. Timing and
     "keep it on the Mac" decisions belong to the function inside, per call.
     """
     if fn is _run_chunk:
@@ -385,14 +383,10 @@ def _fn_identity(fn, args=()) -> tuple[str, str]:
 class PocketExecutor(Executor):
     def __init__(self, *, placement: str = "auto", strict: bool = False, version_policy: str | None = None,
                  speculate: bool = True, confirm_errors: bool = True, notes: bool = True,
-                 verify: bool = True, auto_add: bool = True):
+                 auto_add: bool = True):
         self.session = uuid.uuid4().hex
         self.auto_add = auto_add
         self._adding: set[str] = set()  # distributions already offered or added
-        # First phone result per function is checked against the Mac before it's trusted.
-        self.verify = verify
-        self.verified: dict[str, str] = {}  # fn_key -> "pending" | "ok" | "mac"
-        self._verify_wait: dict[str, list] = defaultdict(list)
         self.default_placement = placement
         self.strict = strict
         self.version_policy = version_policy
@@ -447,12 +441,12 @@ class PocketExecutor(Executor):
         key, label = _fn_identity(inner, inner_args)
         return self._enqueue(packed, key, label, where, ro, weight=weight, fn=inner)
 
-    def _enqueue(self, packed, key, label, where, ro=None, weight=1, shadow=False, fn=None) -> PocketFuture:
+    def _enqueue(self, packed, key, label, where, ro=None, weight=1, fn=None) -> PocketFuture:
         fut = PocketFuture()
         # (A task that uses a pinned object runs where that object is kept: the main interpreter.)
         task = Task(uuid.uuid4().hex, key, label, packed, fut, where, ro=ro,
                     pure=router.is_pure(packed.modules) and not packed.pins,
-                    weight=weight, shadow=shadow, fn=fn)
+                    weight=weight, fn=fn)
         self._admit(task)
         return fut
 
@@ -462,7 +456,7 @@ class PocketExecutor(Executor):
             for b, h in zip(task.packed.buffers, task.packed.hashes):
                 self._buf_by_hash[h] = (b, self._buf_by_hash.get(h, (b, 0))[1] + 1)
             self.tasks[task.id] = task
-            self._enqueue_task(task, left=task.shadow)  # a shadow's phone result waits on it: first
+            self._enqueue_task(task, left=False)
             self._cv.notify_all()
         task.future.add_done_callback(lambda f, t=task: self._release(t))
 
@@ -808,10 +802,6 @@ class PocketExecutor(Executor):
     def _release(self, task: Task) -> None:
         with self._cv:
             self.tasks.pop(task.id, None)
-            if task.verifying:
-                w = self._verify_wait.get(task.fn_key)
-                if w:
-                    w[:] = [e for e in w if e[0] is not task]
             for h in task.packed.hashes:
                 b, n = self._buf_by_hash.get(h, (None, 0))
                 if n <= 1:
@@ -1093,7 +1083,7 @@ class PocketExecutor(Executor):
         now = time.monotonic()
         launched = False
         for task in sorted(self.tasks.values(), key=lambda t: t.submitted):
-            if task.done or task.queued or task.verifying or len(task.attempts) >= 2:
+            if task.done or task.queued or len(task.attempts) >= 2:
                 continue
             atts = list(task.attempts.values())
             if not atts or any(a.node.kind == "mac" for a in atts):
@@ -1125,7 +1115,7 @@ class PocketExecutor(Executor):
         self.attempts[att.id] = att
         node.running[att.id] = att
         node.outbox.put(att)  # sent by the node's own thread, outside the scheduler lock
-        if node.kind == "mac" and not task.shadow and not speculative and task.placement in ("auto", None):
+        if node.kind == "mac" and not speculative and task.placement in ("auto", None):
             # A free Mac slot took it before any phone looked at it. If a phone
             # couldn't have run it for want of a package, that still counts as a
             # miss, so the package gets offered (or added) either way.
@@ -1250,11 +1240,6 @@ class PocketExecutor(Executor):
                 task.reason = (f"{task.confirm_error[0]} raised {task.confirm_error[1]} on the phone; "
                                "the Mac ran it fine, so this function now stays on the Mac")
                 self.mac_only[task.fn_key] = (task.reason, None)
-            # Verify automatically placed work; forced placement means "run it there".
-            if (node.kind != "mac" and self.verify and task.placement in ("auto", None)
-                    and not task.shadow and self.verified.get(task.fn_key) != "ok"):
-                self._verify(task, node, att, value)
-                return
             self._finish(task, node, att, value=value)
             return
         if msg.get("unavailable"):
@@ -1328,92 +1313,6 @@ class PocketExecutor(Executor):
         if task.confirm_error is not None and node.kind == "mac":
             task.reason = "raised on the phone and on the Mac too"
         self._finish(task, node, att, exc=exc)
-
-    # ----------------------------------------------------- verification
-
-    def _verify(self, task: Task, node: Node, att: Attempt, value) -> None:
-        """Hold a phone result until the Mac has computed the same task and they agree."""
-        key = task.fn_key
-        with self._cv:
-            state = self.verified.get(key)
-            if state == "mac":  # decided meanwhile: this function runs on the Mac
-                self._requeue(task, node, self.mac_only.get(key, ("",))[0], None, quiet=True)
-                return
-            if state is None and not any(n.kind == "mac" for n in self.nodes.values()):
-                state = self.verified[key] = "ok"  # nothing to check against
-            if state != "ok":
-                task.verifying = True
-                self._verify_wait[key].append((task, node, att, value))
-                if state is None:
-                    self.verified[key] = "pending"
-        if state == "ok":
-            self._finish(task, node, att, value=value)
-        elif state is None:
-            self._shadow(key, task, [])
-
-    def _shadow(self, key: str, task: Task, earlier: list) -> None:
-        """Run `task` on the Mac ahead of the queue; its phone result waits for the answer."""
-        fut = self._enqueue(task.packed, key, task.fn_label, "mac", task.ro, weight=task.weight, shadow=True)
-        fut.add_done_callback(lambda f: self._verify_done(key, task, [*earlier, f]))
-
-    def _verify_done(self, key: str, task0: Task, macs: list) -> None:
-        from . import verify as V
-        with self._cv:
-            entry = next((w for w in self._verify_wait.get(key, ()) if w[0] is task0), None)
-        if entry is None:  # the task was cancelled or finished another way
-            with self._cv:
-                self.verified.pop(key, None) if self.verified.get(key) == "pending" else None
-                pending = self._verify_wait.pop(key, [])
-            for t, n, a, v in pending:
-                self._verify(t, n, a, v)
-            return
-        phone_value = entry[3]
-        first = macs[0]
-        exc = first.exception()
-        note = None
-        if exc is not None:
-            agree, why = False, f"the Mac raised {type(exc).__name__}"
-        else:
-            diffs = V.diff(phone_value, first.result())
-            agree, why = not diffs, (f"{diffs[0][0] or 'result'}: {diffs[0][1]}" if diffs else "")
-            if diffs and len(macs) == 1:
-                # Before blaming the phone: does the Mac agree with itself?
-                self._shadow(key, task0, macs)
-                return
-            if diffs:
-                second = macs[1]
-                unstable = [("", "raised")] if second.exception() is not None else V.diff(first.result(), second.result())
-                real = V.outside(diffs, unstable)
-                agree = not real
-                if real:
-                    why = f"{real[0][0] or 'result'}: {real[0][1]}"
-                elif any(p == "" for p, _ in unstable):
-                    note = (f"pocketnode: {task0.fn_label} gives a different result on every run, so its "
-                            "phone results can't be checked against the Mac; trusting them")
-                # Otherwise only some fields vary run to run (timings, say) and the rest matched.
-        with self._cv:
-            pending = self._verify_wait.pop(key, [])
-            self.verified[key] = "ok" if agree else "mac"
-            for t, *_ in pending:
-                t.verifying = False
-        if note:
-            self._note(("nondet", key), note)
-        if agree:
-            for t, n, a, v in pending:
-                self._finish(t, n, a, value=v)
-            return
-        reason = f"its phone result differed from the Mac's ({why}), so it now runs on the Mac"
-        self.mac_only[key] = (reason, None)
-        self._note(("verify", key), f"pocketnode: {task0.fn_label}: {reason}")
-        for t, n, a, _ in pending:
-            if t is task0:
-                t.reason = reason
-                if exc is not None:
-                    self._finish(t, n, a, exc=exc)
-                else:
-                    self._finish(t, n, a, value=first.result())
-            else:
-                self._requeue(t, n, reason, None, quiet=True)
 
     def _retarget(self, task: Task, reason: str) -> None:
         """A task placed automatically on a phone that couldn't take it after all: its fallback."""
