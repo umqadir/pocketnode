@@ -164,7 +164,10 @@ def cmd_app(args):
         except RuntimeError as e:
             raise SystemExit(str(e))
     elif args.action in ("build", "install"):
-        p = app.build(sdk, restage=not args.no_stage)
+        try:
+            p = app.build(sdk, restage=not args.no_stage)
+        except RuntimeError as e:
+            raise SystemExit(str(e))
         print(p)
         if args.action == "install":
             try:

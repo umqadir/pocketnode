@@ -470,6 +470,9 @@ def build_failure(output: str, bundle: str, log: Path) -> str:
     if "maximum App ID limit" in output or "App ID limit" in output:
         return ("a free Apple ID can register only 10 app identifiers per 7 days, and this one is used up. "
                 "Wait for the oldest to expire, or reuse one with `--bundle-id`.")
+    if "No Accounts:" in output:
+        return ("Xcode isn't signed in to an Apple ID, so it can't sign the app: open Xcode > Settings > "
+                "Apple Accounts, add your Apple ID again, then run this again.")
     if "No Account for Team" in output or "No signing certificate" in output:
         return ("Xcode has no signing account for this team: open Xcode > Settings > Apple Accounts, sign in "
                 "(a free Apple ID works) and click the account once so Xcode loads its team.")
