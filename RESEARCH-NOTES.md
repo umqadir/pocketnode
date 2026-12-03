@@ -500,7 +500,12 @@ Gemini 4 Neon (high thinking) was asked three things separately: to design the s
 - [C] Designing blind, it arrived at the same core: one queue on the Mac, every free core pulls the next task, a slow phone task is run again on the Mac, inputs cached on the phone by content, a joblib backend, subinterpreters for pure Python and threads for native code. It differed in checking packages once at install where pocketnode checks each function's first result, and in keeping timings between sessions.
 - [M] Two bugs it reported were confirmed and fixed. Every `.pn` method submitted the same wrapper function, so all functions given to `groupby().apply` (or `map`, `apply`) shared one identity for timing, the first-result check and "keep it on the Mac". The identity is now the user's function. `groupby().transform` put rows back by index label, which is wrong when labels repeat; it now uses row positions.
 - [C] Its reading of the numbers: ten Mac cores and six phone cores top out near 1.35 to 1.5 times, and the measured 20 to 40% is close to that. For a linear script it sees nothing to gain from loading, cleaning, joining or one fit over a 34 MB/s cable, and advises against splitting joins, sorts or gradient boosting, or parallelising a script automatically.
-- Not yet checked: its claims of unlocked shared state in the executor, and of gaps in the finish-time estimate. Decided the same day: the first-result check is gone (next section).
+- Its remaining claims, checked against the code afterwards:
+  - "`shutdown()` writes to the socket while the sender thread does, so frames can interleave": wrong. `Connection.send` holds a write lock for the whole frame.
+  - "`Node.known` and `Node.kept` are changed from three threads with no common lock": true, and harmless as written. Each use is a single set operation, and a stale read costs a buffer sent twice or an estimate that is off for one scheduling round; a buffer the phone turns out not to have is asked for again.
+  - "Futures are completed while the scheduler lock is held, so done-callbacks run under it": true for tasks that fail inside the scheduler. Not changed. A callback that waits for a lock held by a thread that is itself submitting work could deadlock; nothing in pocketnode or its integrations does that.
+  - "Phone slots two to six count a shared input as unsent until the first slot's send starts": true for the scheduling round in which the first task is handed over, so those slots may pass on that function's tasks once. They take them on the next round, a quarter of a second later at most.
+- Decided the same day: the first-result check is gone (next section).
 
 ### The first-result check was removed — Dec 2, 2026
 
