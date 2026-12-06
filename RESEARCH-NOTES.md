@@ -558,3 +558,12 @@ Sources read on this date: Anthropic's skill authoring best practices (platform.
 - **Work cut up right after connect was cut for two workers.** The Sonnet agent's pandas step barely sped up (10.0 s to 9.3 s). Cause: `df.pn` and `series.pn` chose the number of pieces from the nodes connected at that moment, and for about a second after `pn.connect()` none are, so the series was cut in two. joblib and Dask had the same undercount while workers were part-way up. `ex.total_slots()` now counts the Mac workers that are starting, and all three use it. [M] The same 3,000-name match called straight after connect: 8.4 s before, 5.0 s after, against 2.7 s once the workers are warm (machine under load; serial 11 to 15 s).
 - [M] Unit suite: 248 passed.
 
+### Publishing to PyPI — Dec 6, 2026
+
+- The name `pocketnode` was unclaimed on PyPI (404 on this date). The reason to publish now is the name: setup's own messages already say `uv pip install pocketnode`, readers of a public post will type it, and an unclaimed name can be registered by anyone.
+- [C] Releases use PyPI's Trusted Publishing: PyPI accepts an upload from a named GitHub workflow and environment (`release.yml`, environment `pypi`, in `umqadir/pocketnode`) with a short-lived identity token, so no API token is created or stored. A project that doesn't exist yet is registered as a "pending publisher" on the account. https://docs.pypi.org/trusted-publishers/
+- [C] The workflow follows uv's GitHub guide (docs.astral.sh/uv/guides/integration/github): actions pinned by commit, build and publish as separate jobs so the job holding the publishing identity runs only the upload, PEP 740 attestations, `uv publish`.
+- A release is a tag `vX.Y.Z` that equals `version` in `pyproject.toml` (the workflow checks). It runs the test suite, builds, runs `tests/smoke.py` against the wheel and the source archive outside the source tree (imports, data files present, `--version`, eight tasks on two Mac workers), publishes, and creates the GitHub release with generated notes.
+- `pocketnode.__version__` and `pocketnode --version` read the installed package's metadata; the phone's copy of the source has none and reports `0+unknown`.
+- The README's links to `docs/` and the notes are absolute URLs, because PyPI renders the README and relative links break there.
+

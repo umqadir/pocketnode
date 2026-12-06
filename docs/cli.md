@@ -2,6 +2,8 @@
 
 pocketnode installs a single command-line entry point: `pocketnode`.
 
+`pocketnode --version` prints the installed version.
+
 ## Commands
 
 ### `pocketnode setup`

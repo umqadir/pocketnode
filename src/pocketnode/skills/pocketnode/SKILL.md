@@ -21,7 +21,7 @@ This prints the phone, its cores and the link speed. With no phone it waits up t
 
 | It says | Do |
 |---|---|
-| command not found | pocketnode isn't in this Python environment. Install it there (`uv add git+https://github.com/umqadir/pocketnode`, or `uv pip install` the same URL), then run `pocketnode setup --yes`. |
+| command not found | pocketnode isn't in this Python environment. Install it there (`uv add pocketnode`, or `uv pip install pocketnode`), then run `pocketnode setup --yes`. |
 | no phone attached | Ask the user to plug the phone in and unlock it. |
 | app not answering | The phone is locked. Ask the user to unlock it; pocketnode starts the app itself. |
 | signing has expired, or built from a different version | `pocketnode app install`, with the phone plugged in and unlocked. A free Apple ID signs for seven days, so this comes up weekly. |

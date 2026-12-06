@@ -33,6 +33,12 @@ _LAZY = {
 
 
 def __getattr__(name):
+    if name == "__version__":  # from the installed package's metadata; a bare source tree (the phone's copy) has none
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            return version("pocketnode")
+        except PackageNotFoundError:
+            return "0+unknown"
     if name == "packages":  # the selector pulls in provisioning code
         from .provision.packages import packages
         return packages

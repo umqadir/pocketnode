@@ -7,7 +7,7 @@ Use a plugged-in iPhone as extra local compute for your Mac: additional CPU core
 If you already deploy apps from Xcode to this iPhone (Xcode 26+ with an Apple ID signed in, phone trusted with Developer Mode on), plug your iPhone in and run:
 
 ```bash
-uv pip install git+https://github.com/umqadir/pocketnode
+uv pip install pocketnode
 pocketnode setup
 ```
 
@@ -16,7 +16,7 @@ Otherwise, run the same two commands. `pocketnode setup` checks every prerequisi
 * **On your Mac:** install Xcode 26+ (with the iOS platform) and sign in with an Apple ID (**Xcode › Settings › Apple Accounts**). A free Apple ID works (free profiles expire after 7 days; renew with `pocketnode app install`).
 * **On your iPhone:** plug in over USB and tap **Trust**, turn on Developer Mode (**Settings › Privacy & Security › Developer Mode**), and with a free Apple ID trust your developer profile after the app installs (**Settings › General › VPN & Device Management**).
 
-Run both commands inside the Python environment your code uses (arm64 Python 3.13–3.15 on Apple silicon), since the phone mirrors that environment's packages. In a `uv` project, use `uv add git+https://github.com/umqadir/pocketnode` and `uv run pocketnode setup`. For a fresh environment, `uv pip install "pocketnode[all] @ git+https://github.com/umqadir/pocketnode"` also installs numpy, pandas, scipy, scikit-learn, Dask, and IPython.
+Run both commands inside the Python environment your code uses (arm64 Python 3.13–3.15 on Apple silicon), since the phone mirrors that environment's packages. In a `uv` project, use `uv add pocketnode` and `uv run pocketnode setup`. For a fresh environment, `uv pip install "pocketnode[all]"` also installs numpy, pandas, scipy, scikit-learn, Dask, and IPython.
 
 Setup shows a checklist of the packages to put on the phone. On a first run your environment's data science packages are pre-checked (numpy, pandas, scipy, scikit-learn, statsmodels, pyarrow, polars, duckdb, matplotlib, PyTorch and MLX, whichever of them you have); untick some for a smaller app, or tick more. It then builds and signs the app, installs it over the cable, tests each package on the phone against your Mac, and gives the coding agents on your Mac a skill file. The first build takes several minutes. `pocketnode setup --yes` takes the pre-checked packages without asking, which is the form for a coding agent to run.
 
@@ -49,7 +49,7 @@ pocketnode has four parts. The first makes the phone able to run your code, the 
 
 ## `PocketExecutor`: the core Python interface
 
-Everything in pocketnode runs through one object. `pn.connect()` starts the Mac's worker processes, attaches the phone and returns a `PocketExecutor` (the `ex` in `ex = pn.connect()`), much as `sqlite3.connect()` returns a connection. The executor owns the queue, the scheduler, the cache and the links to both devices, and `submit`, `map`, `on`, `pin`, `create` and `stream` are its methods. The integrations in the next section submit work to it for you, and connect by themselves if you haven't, so `pn.enable()` or `df.pn` works with no `pn.connect()` before it. The full reference is [docs/api.md](docs/api.md).
+Everything in pocketnode runs through one object. `pn.connect()` starts the Mac's worker processes, attaches the phone and returns a `PocketExecutor` (the `ex` in `ex = pn.connect()`), much as `sqlite3.connect()` returns a connection. The executor owns the queue, the scheduler, the cache and the links to both devices, and `submit`, `map`, `on`, `pin`, `create` and `stream` are its methods. The integrations in the next section submit work to it for you, and connect by themselves if you haven't, so `pn.enable()` or `df.pn` works with no `pn.connect()` before it. The full reference is [docs/api.md](https://github.com/umqadir/pocketnode/blob/main/docs/api.md).
 
 ### 1. Pooled execution (`submit` and `map`)
 
@@ -199,7 +199,7 @@ MLX code runs on either GPU the same way. Setup puts PyTorch and MLX on the phon
 
 ## Benchmarks
 
-Measured with an iPhone 18 Pro beside an M4 MacBook Air over USB, both idle (scripts in `benchmarks/`):
+Measured with an iPhone 18 Pro beside an M4 MacBook Air over USB, both idle (scripts in [`benchmarks/`](https://github.com/umqadir/pocketnode/tree/main/benchmarks)):
 
 ### Single-device: iPhone 18 Pro vs. M4 MacBook Air
 
@@ -245,7 +245,7 @@ Jobs made of many independent CPU-bound tasks finish 20 to 40% sooner with the p
   * Tasks that access Mac-local files, spawn subprocesses, or need unsupported libraries stay on the Mac.
   * A `create` object or a stream lives on one node and raises `NodeLost` if that node disconnects. The object is rebuilt from its original arguments on the next call.
 
-For full architectural details and wire protocol notes, see [docs/architecture.md](docs/architecture.md).
+For full architectural details and wire protocol notes, see [docs/architecture.md](https://github.com/umqadir/pocketnode/blob/main/docs/architecture.md).
 
 ---
 
@@ -260,14 +260,14 @@ pocketnode app install  # rebuild and reinstall (also renews a free Apple ID's 7
 pocketnode skill        # install/update the agent skill
 ```
 
-`pocketnode setup` installs an [Agent Skills](https://agentskills.io) file into each coding agent it finds on your Mac (Claude Code, Codex / `~/.agents/skills`, Cursor, Gemini CLI, GitHub Copilot, and OpenCode). Use `pocketnode skill --dir .claude/skills` to target a single project, `pocketnode setup --no-skill` to skip it, or `npx skills add umqadir/pocketnode` without installing pocketnode. See [docs/cli.md](docs/cli.md) for all subcommands and flags.
+`pocketnode setup` installs an [Agent Skills](https://agentskills.io) file into each coding agent it finds on your Mac (Claude Code, Codex / `~/.agents/skills`, Cursor, Gemini CLI, GitHub Copilot, and OpenCode). Use `pocketnode skill --dir .claude/skills` to target a single project, `pocketnode setup --no-skill` to skip it, or `npx skills add umqadir/pocketnode` without installing pocketnode. See [docs/cli.md](https://github.com/umqadir/pocketnode/blob/main/docs/cli.md) for all subcommands and flags.
 
 ## Documentation
 
-* [API reference](docs/api.md): `pn.connect`, `PocketExecutor`, `RemoteObject`, `RemoteStream`, integrations, and exceptions
-* [Command reference](docs/cli.md): all `pocketnode` commands, flags, and local config paths
-* [Architecture](docs/architecture.md): wire protocol, wheel conversion, Metal shaders, subinterpreters, caching, and scheduling
-* [Research notes](RESEARCH-NOTES.md): design log and raw device measurements
+* [API reference](https://github.com/umqadir/pocketnode/blob/main/docs/api.md): `pn.connect`, `PocketExecutor`, `RemoteObject`, `RemoteStream`, integrations, and exceptions
+* [Command reference](https://github.com/umqadir/pocketnode/blob/main/docs/cli.md): all `pocketnode` commands, flags, and local config paths
+* [Architecture](https://github.com/umqadir/pocketnode/blob/main/docs/architecture.md): wire protocol, wheel conversion, Metal shaders, subinterpreters, caching, and scheduling
+* [Research notes](https://github.com/umqadir/pocketnode/blob/main/RESEARCH-NOTES.md): design log and raw device measurements
 
 ## Troubleshooting
 
@@ -299,5 +299,7 @@ uv run pytest
 ```
 
 Tests run against a local phone stand-in, so no physical iPhone or Apple ID is required.
+
+A release is a version tag: set `version` in `pyproject.toml`, commit, then `git tag v0.1.1 && git push origin v0.1.1`. The release workflow runs the tests, builds the package, publishes it to PyPI and creates the GitHub release.
 
 MIT licensed.

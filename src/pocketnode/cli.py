@@ -278,6 +278,8 @@ def cmd_experiments(args):
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="pocketnode", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    import pocketnode
+    ap.add_argument("--version", action="version", version=f"pocketnode {pocketnode.__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def conn(p):
