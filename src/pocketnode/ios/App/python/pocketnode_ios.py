@@ -67,6 +67,11 @@ def __getattr__(name):
 
 def main() -> None:
     global worker
+    # An app can't write to its home folder itself, only inside Library, Documents and tmp, so
+    # libraries that keep a cache or settings under ~ (matplotlib's font cache, anything that
+    # follows XDG) are pointed at the app's cache folder.
+    os.environ.setdefault("XDG_CACHE_HOME", str(_caches().parent))
+    os.environ.setdefault("MPLCONFIGDIR", str(_caches() / "matplotlib"))
     if _store():
         from pocketnode import storehost
         storehost.main()

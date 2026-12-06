@@ -56,6 +56,16 @@ def _need(ex, *mods, phone=True):
         if not phone:
             continue
         node = _phone(ex)
+        if info.get("kind") == "pure":
+            # A package that is Python on top of a compiled package of its own (polars and
+            # polars-runtime-32): the Python reaches the phone through the import hook, so what
+            # has to be on the phone is the compiled packages it requires.
+            from .provision.stage import closure
+            compiled = {router._norm(v["dist"]) for v in envinfo.manifest().values() if v.get("kind") == "compiled"}
+            for need in (router._norm(d.metadata["Name"]) for d in closure([dist])):
+                if need in compiled and need not in node.packages:
+                    raise Skip(f"{need} isn't on the phone")
+            continue
         have = node.packages.get(router._norm(dist))
         if have is None:
             raise Skip(f"{dist} isn't on the phone")

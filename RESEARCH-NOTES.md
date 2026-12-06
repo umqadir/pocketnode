@@ -567,3 +567,14 @@ Sources read on this date: Anthropic's skill authoring best practices (platform.
 - `pocketnode.__version__` and `pocketnode --version` read the installed package's metadata; the phone's copy of the source has none and reports `0+unknown`.
 - The README's links to `docs/` and the notes are absolute URLs, because PyPI renders the README and relative links break there.
 - [M] Released Dec 6, 2026: tag `v0.1.0` ran the workflow end to end (tests on 3.13 to 3.15, build, both package checks, publish, GitHub release). https://pypi.org/project/pocketnode/0.1.0/ has the wheel and source archive with a provenance attestation naming `umqadir/pocketnode`, `release.yml`, environment `pypi`. `uv pip install pocketnode` into an empty Python 3.13 environment installs it with cloudpickle, packaging and pyyaml, and `tests/smoke.py` passes against that install.
+
+### 0.1.0 on the phone, and 0.1.1 — Dec 6, 2026
+
+- [M] First-time setup of the released code on the iPhone 18 Pro (the repository's source fingerprint equals the PyPI install's, `69bfbc59cc9c`; the saved package list was removed so setup took its first-run path with `--yes`). It built numpy, pandas, scipy, scikit-learn, statsmodels, pyarrow, polars-runtime-32, duckdb, matplotlib with its compiled dependencies, torch and mlx into the app, and its check ended 30 passed, 0 failed, 4 skipped.
+- [M] On the device afterwards: a `map` inside `with pn.connect()`, then `series.pn.map` straight after the block (reconnects; 1.2 s against 3.0 s in plain pandas, 42 of 52 pieces on the phone once it had joined), a grid search after `pn.enable()` (trees split 61 on the Mac, 59 on the phone), MLX and PyTorch `mps` forced onto the phone, and duckdb, polars, pyarrow, statsmodels and matplotlib imported there. All returned the right answers.
+- An app built from older source still runs tasks; the Mac prints "built from a different version ... run `pocketnode app install`". It is a warning, not a refusal.
+- Two things that run found, fixed in 0.1.1:
+  - `pocketnode check` skipped the polars item with "polars isn't on the phone". polars is now Python on top of a compiled package of its own (`polars-runtime-32`), and the check looked for `polars` among the phone's compiled packages. For a pure-Python package the check now requires the compiled packages it depends on.
+  - matplotlib warned on the phone that it could not create `~/.matplotlib` and used a temporary folder, so its font cache was rebuilt on every launch. An app can't write to its home folder itself. The app now sets `MPLCONFIGDIR` and `XDG_CACHE_HOME` to its cache folder before the worker starts.
+- [M] After `pocketnode app install` with both: package comparison 9 passed, 0 skipped; `pocketnode check` 32 passed, 0 failed, 2 skipped (the two App Store items); a matplotlib figure rendered on the phone with its config folder under `Library/Caches/pocketnode/matplotlib` and no warning.
+
