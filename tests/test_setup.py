@@ -492,3 +492,14 @@ def test_the_skill_goes_to_every_agent_found_and_setup_says_so(tmp_path):
     finally:
         agents.Path.home = old
     assert any("Claude Code" in line for line in out) and len(out) == said
+
+
+def test_setup_saves_the_chosen_packages_and_says_them(monkeypatch):
+    from pocketnode.provision import packages as pk, setup
+    saved, asked, out = {}, [], []
+    monkeypatch.setattr(pk, "table", lambda check=True, executor=None: [])
+    monkeypatch.setattr(pk, "setup_selection", lambda ask=True: asked.append(ask) or ["numpy", "pandas"])
+    monkeypatch.setattr(setup.app_mod, "save_config", lambda **kw: saved.update(kw))
+    setup.Setup(out=out.append, yes=True).packages()
+    assert saved == {"packages": ["numpy", "pandas"]} and asked == [False]   # --yes takes the pre-checked set
+    assert out[0] == "packages for the phone: numpy, pandas"

@@ -239,7 +239,7 @@ rows = [
     P.Row("pandas", md.version("pandas"), "compiled", "not on phone", "blocked", "links AppKit", 60.0),
 ]
 checked = {"numpy"}
-chosen = P._checklist(rows, checked, {"pyyaml": 3}, False)
+chosen = P._checklist(rows, checked, {"pyyaml": 3}, False, setup="setup" in sys.argv)
 print("RESULT " + json.dumps({"chosen": None if chosen is None else sorted(chosen),
                               "checked": sorted(checked)}))
 '''
@@ -247,7 +247,11 @@ print("RESULT " + json.dumps({"chosen": None if chosen is None else sorted(chose
 DOWN = "\x1bOB"  # what xterm sends for the down arrow once curses turns on keypad mode
 
 
-def _drive_checklist(tmp_path, keys: list[str]) -> dict:
+def _all_ok(dists):
+    return {packages._key(d): ("ok", "") for d in dists}
+
+
+def _drive_checklist(tmp_path, keys: list[str], setup: bool = False) -> dict:
     """Run the checklist on a real pseudo-terminal (30 x 120) and press `keys`.
 
     The terminal is opened here and handed to a subprocess rather than made with
@@ -264,13 +268,14 @@ def _drive_checklist(tmp_path, keys: list[str]) -> dict:
            "POCKETNODE_HOME": str(tmp_path / "home"), "POCKETNODE_STAGE": str(tmp_path / "stage")}
     master, slave = os.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
-    proc = subprocess.Popen([sys.executable, str(script)], stdin=slave, stdout=slave, stderr=slave,
+    proc = subprocess.Popen([sys.executable, str(script), *(["setup"] if setup else [])],
+                            stdin=slave, stdout=slave, stderr=slave,
                             env=env, start_new_session=True)
     os.close(slave)
     child = fdpexpect.fdspawn(master, encoding="utf-8", timeout=60)
     try:
         child.expect("space: toggle")
-        child.expect("no changes")  # first frame fully drawn
+        child.expect("1 packages, 30 MB" if setup else "no changes")  # first frame fully drawn
         for k in keys:
             child.send(k)
             time.sleep(0.2)
@@ -299,17 +304,45 @@ def test_checklist_blocked_row_cannot_be_ticked(tmp_path):
     assert res == {"chosen": ["numpy"], "checked": ["numpy"]}
 
 
+def test_checklist_in_setup_keeps_or_changes_the_checked_set(tmp_path):
+    assert _drive_checklist(tmp_path, ["q"], setup=True)["chosen"] is None
+    assert _drive_checklist(tmp_path, [DOWN, " ", "\r"], setup=True)["chosen"] == ["numpy", "pyyaml"]
+
+
+def test_setup_preselects_the_data_science_packages(monkeypatch):
+    monkeypatch.setattr(packages, "_check_many", _all_ok)
+    monkeypatch.setattr(packages, "phone_packages", lambda executor=None: None)
+    monkeypatch.setattr(packages.app_mod, "config", lambda: {})
+    first = packages.setup_selection(ask=False)
+    assert {"numpy", "pandas", "scikit-learn", "scipy"} <= set(first)   # what this environment has of the stack
+    assert "joblib" not in first and "PyYAML" not in first              # pure ones need no install; others aren't defaults
+
+    seen = []
+
+    def fake(rows, checked, misses, first, bundle=False, setup=False):
+        seen.append((set(checked), first, setup))
+        return {"numpy"}
+    monkeypatch.setattr(packages, "_checklist", fake)
+    assert packages.setup_selection(ask=True) == ["numpy"]
+    assert seen[-1] == ({n.lower() for n in first}, True, True)
+
+    monkeypatch.setattr(packages.app_mod, "config", lambda: {"packages": ["numpy"]})
+    monkeypatch.setattr(packages, "_checklist", lambda *a, **k: seen.append((set(a[1]), a[3], k["setup"])))
+    assert packages.setup_selection(ask=True) == ["numpy"]                # q keeps what the app has
+    assert seen[-1] == ({"numpy"}, False, True)
+
+
 # -------------------------------------------------------------------- select
 
 
 @fixed_set
 def test_select_applies_the_difference(standin, monkeypatch, capsys):
     ex = standin
-    monkeypatch.setattr(packages, "_check_dist", lambda d: ("ok", ""))  # the static iOS check isn't under test
+    monkeypatch.setattr(packages, "_check_many", _all_ok)  # the static iOS check isn't under test
     seen = []
 
     def pick(chosen):
-        def fake(rows, checked, misses, first, bundle=False):
+        def fake(rows, checked, misses, first, bundle=False, setup=False):
             seen.append((set(checked), first))
             return set(chosen)
         monkeypatch.setattr(packages, "_checklist", fake)

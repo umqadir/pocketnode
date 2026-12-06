@@ -2,24 +2,72 @@
 
 Use your iPhone as a second processor for your Mac. Plug it in and your Python (pandas, scikit-learn, PyTorch, your own functions) runs across both the Mac's cores and the phone's.
 
-## Quick start
+## Install
+
+**On your Mac, first.** Install Xcode 26 or later and sign in to it with an Apple ID (Xcode › Settings › Apple Accounts; a free Apple ID works). Then, in the Python environment your code uses:
 
 ```
 uv pip install git+https://github.com/umqadir/pocketnode
 pocketnode setup
 ```
 
-Run both in the Python environment your code uses. `pocketnode setup` builds the phone app, installs it over the cable, tests it against your Mac, and gives the coding agents on your Mac a skill file so they use the phone where it helps. It needs Xcode and an Apple ID (a free one works), and it tells you what to tap on the phone and waits. [Install](#install) has the details.
+`pocketnode setup` checks Xcode, shows a checklist of the packages to put on the phone (your environment's data science packages are pre-checked), builds and signs the app, installs it over the cable, tests each package on the phone against your Mac, and gives the coding agents on your Mac a skill file so they use the phone where it helps. The first build takes several minutes. Run it again any time; it picks up where it left off.
 
-Then, with the phone plugged in:
+**On your iPhone, when setup asks.** Setup names each step when it reaches it and waits for you:
+
+1. Plug the phone in, unlock it, and tap Trust.
+2. Turn on Developer Mode: Settings › Privacy & Security › Developer Mode. The phone restarts.
+3. With a free Apple ID, trust yourself as a developer once the app is installed: Settings › General › VPN & Device Management.
+
+In a uv project, the two commands are `uv add git+https://github.com/umqadir/pocketnode` and `uv run pocketnode setup`. `pocketnode setup --yes` takes the pre-checked packages and downloads what it needs without asking, which is the form for a coding agent to run.
+
+| Requirements | |
+|---|---|
+| Mac | Apple silicon |
+| Xcode | 26 or later, with the iOS platform. Tested with Xcode 27.1. |
+| iPhone | iOS 26 or later, and a cable. Tested on iOS 27.2. MLX on the GPU needs iOS 26.2. |
+| Python | 3.13, 3.14 or 3.15. The phone app is built with the same version as your Mac environment. |
+| Packages | whatever your environment has. Tested on the phone with numpy 2.5, pandas 3.1, scipy 1.18, scikit-learn 1.9, PyTorch 2.15 and MLX 0.32 on all three Python versions. |
+| Apple ID | free or paid. A free one signs the app for a week at a time; `pocketnode app install` renews it. |
+
+## Examples
+
+Use both devices for scikit-learn, and anything else built on joblib:
 
 ```python
 import pocketnode as pn
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import GridSearchCV
 
-pn.enable()                                           # scikit-learn now uses the Mac's cores and the phone's
-GridSearchCV(model, grid).fit(X, y)
+pn.enable()                                    # calls that take n_jobs now use the Mac's cores and the phone's
+search = GridSearchCV(RandomForestClassifier(), param_grid, cv=5)
+search.fit(X_train, y_train)
+```
 
-df.pn.groupby("customer").apply(features)             # pandas, split across Mac and phone
+Run your own functions across both devices, or send one long step to the phone while the Mac does something else:
+
+```python
+ex = pn.connect()                              # a standard concurrent.futures executor over Mac and phone cores
+peaks = list(ex.map(monte_carlo_walk, range(96)))
+
+job = ex.on("phone").submit(train_model, X_train, y_train)   # returns at once
+report = build_report(df)                      # runs on the Mac meanwhile
+model = job.result()
+```
+
+Keep a PyTorch model loaded on the phone's GPU:
+
+```python
+class Server:
+    def __init__(self, model):
+        self.model = model.to("mps").eval()
+
+    def predict(self, x):
+        with torch.no_grad():
+            return self.model(x.to("mps")).cpu()
+
+server = ex.on("phone").create(Server, model)  # the weights cross the cable once and stay on the phone
+preds = server.predict(batch).result()
 ```
 
 With a coding agent (Claude Code, Codex, Cursor, Gemini CLI, Copilot, OpenCode), ask for what you want, for example "speed up this grid search with pocketnode". The skill tells it which jobs gain from the phone, which don't, and which call to use.
@@ -73,35 +121,6 @@ The same jobs on the Mac's ten cores alone, and split between them and the phone
 | pandas group-apply, 6 million rows | 4.4 s | 4.4 to 5.2 s |
 
 A job made of many separate CPU-bound tasks finishes 20 to 40% sooner with the phone. A pandas job that is mostly moving one large table gains nothing, and the scheduler keeps most of it on the Mac. After ten minutes of continuous full load the phone runs at about two thirds of its starting speed. The scripts are in `benchmarks/`.
-
-## Install
-
-```
-uv pip install git+https://github.com/umqadir/pocketnode
-pocketnode setup
-```
-
-Install it into the Python environment your code runs in (3.13 or later), since the phone runs that environment's packages. In a uv project that is `uv add git+https://github.com/umqadir/pocketnode`, then `uv run pocketnode setup`. For a new, empty environment, `uv pip install "pocketnode[all] @ git+https://github.com/umqadir/pocketnode"` also installs numpy, pandas, scipy, scikit-learn, Dask and IPython.
-
-`pocketnode setup` checks Xcode, builds and signs the app with your Apple ID, installs it, runs a full check against the phone, and gives your coding agents the skill. When something needs you, it tells you what to tap and waits. Run it again any time; it picks up where it left off.
-
-Apple makes you do four things once:
-
-1. Sign in to Xcode: Xcode › Settings › Apple Accounts.
-2. Plug the phone in, unlock it, and tap Trust.
-3. Turn on Developer Mode: Settings › Privacy & Security › Developer Mode.
-4. With a free Apple ID, trust yourself as a developer after the app is installed: Settings › General › VPN & Device Management.
-
-The first build takes about five minutes; later updates run from the command line.
-
-| Requirements | |
-|---|---|
-| Mac | Apple silicon |
-| Xcode | 26 or later, with the iOS platform. Tested with Xcode 27.1. |
-| iPhone | iOS 26 or later, and a cable. Tested on iOS 27.2. MLX on the GPU needs iOS 26.2. |
-| Python | 3.13, 3.14 or 3.15. The phone app is built with the same version as your Mac environment. |
-| Packages | whatever your environment has. Tested on the phone with numpy 2.5, pandas 3.1, scipy 1.18, scikit-learn 1.9, PyTorch 2.15 and MLX 0.32 on all three Python versions. |
-| Apple ID | free or paid. A free one signs the app for a week at a time; `pocketnode app install` renews it. |
 
 ## Usage
 
@@ -195,7 +214,7 @@ def train(config):
 results = list(ex.map(train, configs))  # trials run on both GPUs
 ```
 
-**MLX.** `pocketnode packages add mlx`, then the same `mlx` code runs on either GPU.
+**MLX.** The same `mlx` code runs on either GPU.
 
 **Dask.** `dask.compute(graph, scheduler=ex)`.
 
@@ -236,14 +255,16 @@ Manual placement: `ex.on("phone").submit(...)`, `@pn.runs_on("mac")`, or `with p
 
 ## Packages
 
+`pocketnode setup` shows a checklist of the compiled packages in your environment and builds the ticked ones into the app. On a first run the data science packages are pre-checked: numpy, pandas, scipy, scikit-learn, statsmodels, pyarrow, polars, duckdb, matplotlib, PyTorch and MLX, whichever of them your environment has. Untick some for a smaller app, or tick more.
+
 Pure-Python packages need no setup; the phone imports them from your Mac as needed.
 
-Compiled packages install while the app is running without a rebuild or restart. The first time a task needs one, that task runs on the Mac while the package goes to the phone in the background, and later tasks use the phone. duckdb takes about ten seconds.
+A compiled package that isn't on the phone is added while the app is running, without a rebuild or restart. The first time a task needs one, that task runs on the Mac while the package goes to the phone in the background, and later tasks use the phone. duckdb takes about ten seconds.
 
 ```
 pocketnode packages              # what's on the phone, and what can be
 pocketnode packages add lightgbm
-pocketnode packages select       # pick from a checklist
+pocketnode packages select       # the checklist again
 ```
 
 A few packages depend on libraries iOS doesn't have. `pocketnode packages` lists them, and tasks needing them run on the Mac.
@@ -251,7 +272,7 @@ A few packages depend on libraries iOS doesn't have. `pocketnode packages` lists
 ## Commands
 
 ```
-pocketnode setup        first run: checks, build, install, full check, agent skill
+pocketnode setup        first run: checks, package checklist, build, install, full check, agent skill
 pocketnode check        run every feature against the phone, pass or fail per item
 pocketnode status       what's connected
 pocketnode bench        speed of the link and of the phone
@@ -278,39 +299,6 @@ pocketnode skill        give coding agents the pocketnode skill
 - **"no iOS GPU shaders"**: `xcodebuild -downloadComponent MetalToolchain`, then `pocketnode app install`.
 - **"Python 3.x" at the first setup step**: pocketnode needs Python 3.13 or later. Create an environment on one (`uv venv --python 3.13`) and install pocketnode there.
 - **A task seems stuck**: `ex.stacks("phone")` shows what the phone is doing.
-
-</details>
-
-## App Store edition
-
-The app `pocketnode setup` builds is signed by you and runs anything. The project also builds an App Store edition with a fixed set of packages, on-phone pairing, and a screen showing what code is running. [RESEARCH-NOTES.md](RESEARCH-NOTES.md) covers the rules it was built to.
-
-<details>
-<summary>Differences and build steps</summary>
-
-| | The app you build | App Store edition |
-|---|---|---|
-| Compiled packages | your Mac's own | a fixed set built for iOS: numpy, pandas, pillow and a few more |
-| Adding a compiled package | seconds, while the app runs | not possible |
-| PyTorch and MLX | yes, CPU and GPU | no |
-| Pure-Python packages | imported from the Mac as needed | the same |
-| Pairing | built into your copy of the app | on the phone: tap Pair a Mac, type the code on the Mac, tap Allow |
-| On the phone's screen | a status line | who is connected, what is running, and the source of every function sent |
-| Without a Mac | nothing to do | a Python console on the phone |
-
-The phone runs a compiled package when your Mac has the same release (`uv pip install numpy==2.5.2 pandas==3.1.1` for the default set). Other tasks run on the Mac.
-
-```
-pocketnode app wheel pandas 3.1.1          # once: build pandas for iOS, about 4 minutes
-pocketnode app install --store --sim       # run it in the simulator (port 7161)
-pocketnode pair --address 127.0.0.1:7161   # type the code the app shows
-pocketnode check --address 127.0.0.1:7161
-pocketnode app archive                     # archive for submission
-pocketnode app validate                    # the checks Apple's upload runs
-pocketnode app build --dev                 # back to the app you sign yourself
-```
-
-On a phone, `pocketnode pair` works over the cable. "Ask before running new code" in the app holds each new function until you read it and tap Allow.
 
 </details>
 

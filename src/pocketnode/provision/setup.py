@@ -414,6 +414,20 @@ class Setup:
              "--json-output", "-"], timeout=60).stdout), waiting="the phone to be unlocked")
         return u
 
+    def packages(self) -> None:
+        """Choose what the app is built with: a checklist with the environment's data-science
+        packages pre-checked (or, on a later run, what the app has now). With --yes, or when
+        there is no terminal to show it in, the pre-checked set is used."""
+        from . import packages as pk
+        ask = not self.yes and sys.stdin.isatty() and sys.stdout.isatty()
+        with progress.step("checking which of this environment's packages can run on the phone"):
+            pk.table(check=True)  # the slow part, once per package version; the checklist then opens at once
+        chosen = pk.setup_selection(ask=ask)
+        app_mod.save_config(packages=chosen)
+        self.say("packages for the phone: " + (", ".join(chosen) or "none"))
+        self.say("  each is tested against this Mac after the install. A package left out is added the first "
+                 "time your code needs it; `pocketnode packages select` changes the set later.")
+
     def build_install(self, sdk: str, udid: str | None) -> None:
         # What makes a build slow is an empty build directory for this SDK; the
         # steps below show their own progress, so only a cold build gets a warning.
@@ -492,6 +506,7 @@ class Setup:
             if self.sim:
                 self.say("Apple ID and team: not needed for the simulator")
                 self.step("simulator", _simulator_check, waiting="an iPhone simulator")
+                self.packages()
                 self.build_install("iphonesimulator", None)
                 self.say("starting the app in the simulator")
                 end = time.monotonic() + 120
@@ -502,6 +517,7 @@ class Setup:
             else:
                 self.signing()
                 udid = self.phone()
+                self.packages()
                 self.build_install("iphoneos", udid)
                 self.launch(udid)
                 code = self.acceptance(None)

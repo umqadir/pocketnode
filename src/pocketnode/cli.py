@@ -286,7 +286,8 @@ def main(argv=None) -> None:
 
     p = sub.add_parser("setup", help="guided first run, from a fresh install to a passing check")
     p.add_argument("--sim", action="store_true", help="use the iOS simulator instead of an iPhone")
-    p.add_argument("-y", "--yes", action="store_true", help="download what's needed without asking")
+    p.add_argument("-y", "--yes", action="store_true",
+                   help="download what's needed and take the pre-checked packages without asking")
     p.add_argument("--team", help="Apple development team ID (when Xcode has several)")
     p.add_argument("--bundle-id", help="the app's bundle identifier (default: derived from the team)")
     p.add_argument("--no-skill", action="store_true", help="don't give coding agents the pocketnode skill")

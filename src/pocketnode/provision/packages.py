@@ -23,7 +23,9 @@ from pathlib import Path
 from ..sources import CONFIG_DIR
 from . import app as app_mod
 
-DEFAULT_STACK = ["numpy", "pandas", "scipy", "scikit-learn", "statsmodels", "joblib", "threadpoolctl", "torch"]
+# What a first setup puts on the phone, where this environment has it: the usual data-science packages.
+DEFAULT_STACK = ["numpy", "pandas", "scipy", "scikit-learn", "statsmodels", "pyarrow", "polars", "duckdb",
+                 "matplotlib", "torch", "mlx", "joblib", "threadpoolctl"]
 CHECK_CACHE = CONFIG_DIR / "check-cache.json"
 MISSES = CONFIG_DIR / "misses.json"
 
@@ -64,12 +66,12 @@ def _dist_files(d: md.Distribution) -> list[Path]:
     return [Path(d.locate_file(f)) for f in d.files or ()]
 
 
-def _check_dist(d: md.Distribution) -> tuple[str, str]:
-    """Static iOS verdict for a compiled distribution, cached by name+version."""
-    key = f"{d.metadata['Name']}=={d.version}"
-    cache = json.loads(CHECK_CACHE.read_text()) if CHECK_CACHE.exists() else {}
-    if key in cache:
-        return tuple(cache[key])
+def _key(d: md.Distribution) -> str:
+    return f"{d.metadata['Name']}=={d.version}"
+
+
+def _verdict(d: md.Distribution) -> tuple[str, str]:
+    """Static iOS verdict for a compiled distribution: do its binaries' imports exist on iOS?"""
     from . import shims, symcheck
     from .stage import is_macho
     bad, shimmed, n = [], [], 0
@@ -99,10 +101,26 @@ def _check_dist(d: md.Distribution) -> tuple[str, str]:
         verdict = ("partial", f"{len(bad)}/{n} modules can't load on iOS: " + "; ".join(bad[:3]))
     else:
         verdict = ("blocked", "; ".join(bad[:3]))
-    cache[key] = verdict
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CHECK_CACHE.write_text(json.dumps(cache))
     return verdict
+
+
+def _check_many(dists: list[md.Distribution]) -> dict[str, tuple[str, str]]:
+    """Verdicts by name==version, cached. The ones not seen before are worked out
+    in parallel: each binary costs a few otool calls, and an environment has hundreds."""
+    from concurrent.futures import ThreadPoolExecutor
+    cache = json.loads(CHECK_CACHE.read_text()) if CHECK_CACHE.exists() else {}
+    todo = [d for d in dists if _key(d) not in cache]
+    if todo:
+        with ThreadPoolExecutor(8) as pool:
+            for d, v in zip(todo, pool.map(_verdict, todo)):
+                cache[_key(d)] = v
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        CHECK_CACHE.write_text(json.dumps(cache))
+    return {_key(d): tuple(cache[_key(d)]) for d in dists}
+
+
+def _check_dist(d: md.Distribution) -> tuple[str, str]:
+    return _check_many([d])[_key(d)]
 
 
 def phone_packages(executor=None) -> dict[str, str] | None:
@@ -127,12 +145,12 @@ def table(check: bool = True, executor=None) -> list[Row]:
     from ..router import release
     on_phone = {k.lower(): v for k, v in (phone_packages(executor) or {}).items()}
     store = app_mod.current_flavour() == "store"
+    dists = [(d, *footprint(d)) for d in sorted(md.distributions(), key=lambda d: (d.metadata["Name"] or "").lower())
+             if d.metadata["Name"]]
+    verdicts = _check_many([d for d, compiled, _ in dists if compiled]) if check else {}
     rows = []
-    for d in sorted(md.distributions(), key=lambda d: (d.metadata["Name"] or "").lower()):
+    for d, compiled, size in dists:
         name = d.metadata["Name"]
-        if not name:
-            continue
-        compiled, size = footprint(d)
         if not compiled:
             rows.append(Row(name, d.version, "pure", "auto", "-", "imported from the Mac on demand", size))
             continue
@@ -140,7 +158,7 @@ def table(check: bool = True, executor=None) -> list[Row]:
         # The store edition's fixed set is used whenever the release matches (2.5.2.post1 serves 2.5.2).
         same = have == d.version or (store and have is not None and release(have) == release(d.version))
         status = "on phone" if same else (f"phone has {have}" if have else "not on phone")
-        ios, detail = _check_dist(d) if check else ("?", "")
+        ios, detail = verdicts[_key(d)] if check else ("?", "")
         rows.append(Row(name, d.version, "compiled", status, ios, detail, size))
     return rows
 
@@ -163,6 +181,31 @@ def estimate(names: list[str]) -> dict:
     build_s += extra_mb * 0.05  # staging/signing scales with size (~20 MB/s, measured order of magnitude)
     install_s += extra_mb * 0.02
     return {"build_s": round(build_s), "install_s": round(install_s), "measured": measured}
+
+
+def setup_selection(ask: bool = True) -> list[str]:
+    """The compiled packages a setup run builds into the app.
+
+    Pre-checked: on a first run the data-science packages this environment has
+    (DEFAULT_STACK) with the compiled packages they depend on, afterwards what the
+    app was last built with. ask=True shows the checklist, so the set can be made
+    smaller or larger before the build; otherwise the pre-checked set is used."""
+    from .stage import _norm, closure
+    rows = [r for r in table(check=True) if r.kind == "compiled"]
+    key = {_norm(r.name): r.name.lower() for r in rows if r.ios != "blocked"}  # what can be ticked
+    names = {r.name.lower(): r.name for r in rows}
+    installed = {_norm(d.metadata["Name"]) for d in md.distributions() if d.metadata["Name"]}
+    configured = app_mod.config().get("packages")
+    first = configured is None
+    wanted = [n for n in (DEFAULT_STACK if first else configured) if _norm(n) in installed]
+    checked = {key[n] for n in (_norm(d.metadata["Name"]) for d in closure(wanted)) if n in key}
+    if not first:
+        checked |= {r.name.lower() for r in rows if r.status == "on phone" and r.ios != "blocked"}
+    if ask:
+        chosen = _checklist(rows, checked, recent_misses(), first, setup=True)
+        if chosen is not None:
+            checked = chosen
+    return sorted(names[n] for n in checked)
 
 
 @contextlib.contextmanager
@@ -366,9 +409,10 @@ class Packages:
 
 
 def _checklist(rows: list[Row], checked: set[str], misses: dict[str, int], first: bool,
-               bundle: bool = False) -> set[str] | None:
+               bundle: bool = False, setup: bool = False) -> set[str] | None:
     """Curses checklist. Returns the chosen package names (lowercase), or None if cancelled.
-    bundle: changes rebuild the app (the footer estimates a build) rather than go to the running app."""
+    bundle: changes rebuild the app (the footer estimates a build) rather than go to the running app.
+    setup: the step of `pocketnode setup` that picks what the app is built with."""
     import curses
 
     from . import hot
@@ -388,9 +432,14 @@ def _checklist(rows: list[Row], checked: set[str], misses: dict[str, int], first
             body = h - 5
             top = min(max(top, pos - body + 1), pos)
             scr.erase()
-            head = ("First install: a default scientific stack is pre-checked." if first
+            head = ("First install: this environment's data science packages are pre-checked." if first
                     else "Checked = on the phone now.")
-            scr.addnstr(0, 0, f"{head}  space: toggle   enter: apply   q: cancel", w - 1, curses.A_BOLD)
+            keys = ("space: toggle   enter: continue   q: keep the checked set as it was" if setup
+                    else "space: toggle   enter: apply   q: cancel")
+            if setup:
+                head = "Packages to put on the phone. " + ("This environment's data science packages are pre-checked."
+                                                          if first else "Checked = in the app now.")
+            scr.addnstr(0, 0, f"{head}  {keys}", w - 1, curses.A_BOLD)
             for i, r in enumerate(rows[top:top + body]):
                 n = r.name.lower()
                 box = "[x]" if n in checked else "[ ]"
@@ -403,7 +452,10 @@ def _checklist(rows: list[Row], checked: set[str], misses: dict[str, int], first
                 scr.addnstr(2 + i, 0, line, w - 1, curses.A_REVERSE if top + i == pos else 0)
             add, drop = sorted(checked - start), sorted(start - checked)
             change = f"+{', '.join(add) or '-'}  -{', '.join(drop) or '-'}   "
-            if not (add or drop or first):
+            if setup:
+                foot = (f"{len(checked)} packages, {sum(sizes.get(n, 0) for n in checked):.0f} MB. "
+                        "A package left out is added the first time your code needs it.")
+            elif not (add or drop or first):
                 foot = "no changes"
             elif bundle:
                 est, mb = estimate(add), sum(sizes.get(n, 0) for n in add)
