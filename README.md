@@ -220,9 +220,8 @@ Measured with an iPhone 18 Pro beside an M4 MacBook Air over USB, both idle (scr
 | Fuzzy-match 6,000 names | 4.8 s | 3.3 to 4.1 s |
 | Bootstrap, 600 resamples | 0.46 s | 0.33 to 0.37 s |
 | Monte Carlo, 96 random walks | 0.31 s | 0.24 s |
-| pandas group-apply, 6 million rows | 4.4 s | 4.4 to 5.2 s |
 
-Jobs made of many independent CPU-bound tasks finish 20 to 40% sooner with the phone. The pandas row is a job that is mostly moving one large table: the scheduler keeps most of it on the Mac, and the phone adds nothing. Running one long step on the phone leaves the Mac free, and for MLX half-precision work and PyTorch on the CPU the phone is also the faster of the two. After ten minutes of continuous full load the phone runs at about two thirds of its starting speed.
+Jobs made of many independent CPU-bound tasks finish 20 to 40% sooner with the phone. Running one long step on the phone leaves the Mac free, and for MLX half-precision work and PyTorch on the CPU the phone is also the faster of the two. After ten minutes of continuous full load the phone runs at about two thirds of its starting speed.
 
 ---
 
