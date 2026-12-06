@@ -2,6 +2,17 @@
 
 Use your iPhone as a second processor for your Mac. Plug it in and your Python (pandas, scikit-learn, PyTorch, your own functions) runs across both the Mac's cores and the phone's.
 
+## Quick start
+
+```
+uv pip install git+https://github.com/umqadir/pocketnode
+pocketnode setup
+```
+
+Run both in the Python environment your code uses. `pocketnode setup` builds the phone app, installs it over the cable, tests it against your Mac, and gives the coding agents on your Mac a skill file so they use the phone where it helps. It needs Xcode and an Apple ID (a free one works), and it tells you what to tap on the phone and waits. [Install](#install) has the details.
+
+Then, with the phone plugged in:
+
 ```python
 import pocketnode as pn
 
@@ -11,17 +22,32 @@ GridSearchCV(model, grid).fit(X, y)
 df.pn.groupby("customer").apply(features)             # pandas, split across Mac and phone
 ```
 
-## Overview
+With a coding agent (Claude Code, Codex, Cursor, Gemini CLI, Copilot, OpenCode), ask for what you want, for example "speed up this grid search with pocketnode". The skill tells it which jobs gain from the phone, which don't, and which call to use.
 
-| | |
+## What it does
+
+**Ways to give it work.** Use the one that matches the code you already have:
+
+| Your code | With pocketnode |
 |---|---|
-| **APIs** | a `concurrent.futures` executor (`submit`, `map`), scikit-learn and joblib (`n_jobs`), pandas (`groupby().apply`, `map`, `apply`), Dask, and a `%%phone` cell in Jupyter |
-| **Libraries** | numpy, pandas, scipy, scikit-learn, PyTorch, MLX, polars, pyarrow, duckdb, matplotlib, and any pure-Python package. Others get added the first time your code needs them. |
-| **Phone hardware** | all six CPU cores, the GPU via PyTorch (`"mps"`) and MLX, and about 6 GB of memory |
-| **Models and state** | weights cross the cable once and stay cached on the phone. Pin a model so every task reuses the loaded copy, keep an object on the phone between calls, and stream results back as they're produced. |
-| **Package versions** | the phone runs the same builds installed on your Mac, so there is no second environment to keep in sync |
-| **Correctness** | each package on the phone is compared with the Mac's when the app is installed, and tasks the phone can't run fall back to the Mac |
-| **Connection** | USB cable, or Wi-Fi if you turn it on. Code and data stay between your Mac and your phone. |
+| scikit-learn or joblib with `n_jobs` (grid search, cross-validation, forests) | `pn.enable()` once at the top; nothing else changes |
+| pandas `groupby().apply(f)`, `map(f)`, `apply(f, axis=1)` | the same call on `df.pn` |
+| a loop that calls your own function | `ex = pn.connect()`, then `ex.map(f, items)` or `ex.submit(f, x)`. `ex` is a standard `concurrent.futures` executor. |
+| a Dask graph | `dask.compute(graph, scheduler=ex)` |
+| a Jupyter cell | `%%phone` as its first line |
+
+**What the phone runs.**
+
+- **Your packages.** The phone runs the same builds installed on your Mac, so there is no second environment to keep in sync: numpy, pandas, scipy, scikit-learn, PyTorch, MLX, polars, pyarrow, duckdb, matplotlib, and any pure-Python package. Others get added the first time your code needs them.
+- **Its CPU and GPU.** All six CPU cores, the GPU through PyTorch (`"mps"`) and MLX, and about 6 GB of memory.
+- **Models and state.** Weights cross the cable once and stay cached on the phone. Pin a model so every task reuses the loaded copy, keep an object on the phone between calls, and stream results back as they're produced.
+
+**What it handles for you.**
+
+- **Where each task runs.** Tasks wait in one queue and go to whichever device will finish them sooner. Tasks the phone can't run stay on the Mac.
+- **The phone going away.** Unplug it, lock it or let it get hot, and its work finishes on the Mac.
+- **Correctness.** Each package on the phone is compared with the Mac's when the app is installed.
+- **The connection.** A USB cable, or Wi-Fi if you turn it on. Code and data stay between your Mac and your phone.
 
 ## Benchmarks
 
@@ -51,11 +77,13 @@ A job made of many separate CPU-bound tasks finishes 20 to 40% sooner with the p
 ## Install
 
 ```
-uv pip install "pocketnode[all] @ git+https://github.com/umqadir/pocketnode"
+uv pip install git+https://github.com/umqadir/pocketnode
 pocketnode setup
 ```
 
-Install it into the Python environment your code runs in (3.13 or later), since the phone runs that environment's packages. `pocketnode setup` checks Xcode, builds and signs the app with your Apple ID, installs it, and runs a full check against the phone. When something needs you, it tells you what to tap and waits.
+Install it into the Python environment your code runs in (3.13 or later), since the phone runs that environment's packages. In a uv project that is `uv add git+https://github.com/umqadir/pocketnode`, then `uv run pocketnode setup`. For a new, empty environment, `uv pip install "pocketnode[all] @ git+https://github.com/umqadir/pocketnode"` also installs numpy, pandas, scipy, scikit-learn, Dask and IPython.
+
+`pocketnode setup` checks Xcode, builds and signs the app with your Apple ID, installs it, runs a full check against the phone, and gives your coding agents the skill. When something needs you, it tells you what to tap and waits. Run it again any time; it picks up where it left off.
 
 Apple makes you do four things once:
 
@@ -223,7 +251,7 @@ A few packages depend on libraries iOS doesn't have. `pocketnode packages` lists
 ## Commands
 
 ```
-pocketnode setup        first run: checks, build, install, full check
+pocketnode setup        first run: checks, build, install, full check, agent skill
 pocketnode check        run every feature against the phone, pass or fail per item
 pocketnode status       what's connected
 pocketnode bench        speed of the link and of the phone
@@ -231,7 +259,7 @@ pocketnode app install  rebuild and reinstall (renews a free Apple ID's week)
 pocketnode skill        give coding agents the pocketnode skill
 ```
 
-**Coding agents.** `pocketnode skill` copies a skill file into `~/.claude/skills`, where Claude Code picks it up (`--dir` puts it in another agent's skills folder). It tells an agent which jobs gain from the phone and which don't, and which call to use for each.
+**Coding agents.** `pocketnode setup` copies a skill file (the [Agent Skills](https://agentskills.io) format) into the skills folder of each agent it finds on your Mac: Claude Code, Codex and other agents that read `~/.agents/skills`, Cursor, Gemini CLI, GitHub Copilot and OpenCode. The skill tells an agent which jobs gain from the phone and which don't, and which call to use for each. `pocketnode skill` does that step by itself, `pocketnode skill --dir .claude/skills` puts it in one project, and `pocketnode setup --no-skill` leaves it out. `npx skills add umqadir/pocketnode` installs the same file without pocketnode. Updating the app (`pocketnode app install`) updates the copies.
 
 ## Troubleshooting
 

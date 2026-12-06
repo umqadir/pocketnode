@@ -16,7 +16,7 @@
     pocketnode app wheel NAME VERSION build iOS wheels of a package into the wheelhouse (for the App Store edition)
     pocketnode bench                  link + compute, phone vs Mac
     pocketnode check [--quick]        release acceptance check: every feature, PASS/FAIL per item
-    pocketnode skill [--dir DIR]      give coding agents the pocketnode skill (default: Claude Code's ~/.claude/skills)
+    pocketnode skill [--dir DIR]      give coding agents the pocketnode skill (default: every agent found on this Mac)
     pocketnode experiments            device experiments that decide design branches
     pocketnode worker ...             run a worker here (what the phone app runs)
 """
@@ -181,6 +181,8 @@ def cmd_app(args):
             except RuntimeError as e:
                 raise SystemExit(str(e))
             print("installed and launched")
+            from .provision import agents
+            agents.refresh()  # copies of the skill that agents already have follow this version
             if not args.sim:
                 raise SystemExit(_compare_packages())
     elif args.action == "launch":
@@ -211,7 +213,7 @@ def cmd_setup(args):
     if args.bundle_id:
         app.save_config(bundle_id=args.bundle_id)
     app.save_config(sdk="iphonesimulator" if args.sim else "iphoneos")
-    raise SystemExit(setup.main(sim=args.sim, yes=args.yes, team=args.team))
+    raise SystemExit(setup.main(sim=args.sim, yes=args.yes, team=args.team, skill=not args.no_skill))
 
 
 def cmd_bench(args):
@@ -236,15 +238,15 @@ def cmd_check(args):
 
 def cmd_skill(args):
     """Copy the skill that tells a coding agent when pocketnode helps and which call to use."""
-    import shutil
-    from pathlib import Path
-    src = Path(__file__).parent / "skills" / "pocketnode"
-    dest = Path(args.dir).expanduser() if args.dir else Path.home() / ".claude" / "skills"
-    shutil.copytree(src, dest / "pocketnode", dirs_exist_ok=True)
-    print(dest / "pocketnode" / "SKILL.md")
-    if not args.dir:
-        print("Claude Code reads it from there in every project. For another agent, or one project only, "
-              "pass its skills folder: pocketnode skill --dir .claude/skills")
+    from .provision import agents
+    done = agents.install(args.dir)
+    for agent, path in done:
+        print(f"{agent}: {path}" if agent else path)
+    if not done:
+        print("No coding agent found in your home folder (looked for "
+              + ", ".join(a for a, _, _ in agents.AGENTS) + ").\n"
+              "Pass the agent's skills folder: pocketnode skill --dir .claude/skills")
+        raise SystemExit(1)
 
 
 def cmd_experiments(args):
@@ -287,6 +289,7 @@ def main(argv=None) -> None:
     p.add_argument("-y", "--yes", action="store_true", help="download what's needed without asking")
     p.add_argument("--team", help="Apple development team ID (when Xcode has several)")
     p.add_argument("--bundle-id", help="the app's bundle identifier (default: derived from the team)")
+    p.add_argument("--no-skill", action="store_true", help="don't give coding agents the pocketnode skill")
     p.set_defaults(fn=cmd_setup)
 
     p = sub.add_parser("status")
@@ -343,7 +346,7 @@ def main(argv=None) -> None:
     p.set_defaults(fn=cmd_bench)
 
     p = sub.add_parser("skill", help="install the skill that tells coding agents how to use pocketnode")
-    p.add_argument("--dir", help="the agent's skills folder (default: ~/.claude/skills)")
+    p.add_argument("--dir", help="one skills folder to copy it into (default: every agent found in your home folder)")
     p.set_defaults(fn=cmd_skill)
 
     p = sub.add_parser("check")

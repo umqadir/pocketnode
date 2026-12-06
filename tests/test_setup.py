@@ -464,3 +464,31 @@ def test_skill_command_installs_a_valid_skill(tmp_path, capsys):
     fields = dict(line.split(": ", 1) for line in head.strip().splitlines())
     assert fields["name"] == "pocketnode" == f.parent.name  # the name must match its folder
     assert 0 < len(fields["description"]) <= 1024
+
+
+def test_the_skill_goes_to_every_agent_found_and_setup_says_so(tmp_path):
+    from pocketnode.provision import agents, setup
+    assert agents.install(home=tmp_path) == []           # no agents: nothing is created
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".codex").mkdir()
+    done = dict(agents.install(home=tmp_path))
+    assert set(done.values()) == {tmp_path / ".claude/skills/pocketnode/SKILL.md",
+                                  tmp_path / ".agents/skills/pocketnode/SKILL.md"}
+    assert not (tmp_path / ".cursor").exists()
+
+    stale = tmp_path / ".claude/skills/pocketnode/SKILL.md"
+    stale.write_text("old")
+    assert agents.refresh(home=tmp_path) and stale.read_text() == agents.SKILL.joinpath("SKILL.md").read_text()
+    (tmp_path / ".gemini").mkdir()
+    agents.refresh(home=tmp_path)                        # refresh only updates copies that exist
+    assert not (tmp_path / ".gemini/skills").exists()
+
+    out = []
+    old, agents.Path.home = agents.Path.home, classmethod(lambda cls: tmp_path)
+    try:
+        setup.Setup(out=out.append).agents()
+        said = len(out)
+        setup.Setup(out=out.append, skill=False).agents()
+    finally:
+        agents.Path.home = old
+    assert any("Claude Code" in line for line in out) and len(out) == said

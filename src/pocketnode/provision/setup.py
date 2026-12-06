@@ -294,8 +294,8 @@ def first_launch(launch: Callable[[], subprocess.CompletedProcess], answers: Cal
 
 class Setup:
     def __init__(self, sim: bool = False, yes: bool = False, team: str | None = None,
-                 out: Callable[[str], None] = print, interval: float = 3.0):
-        self.sim, self.yes, self.team = sim, yes, team
+                 out: Callable[[str], None] = print, interval: float = 3.0, skill: bool = True):
+        self.sim, self.yes, self.team, self.skill = sim, yes, team, skill
         self.out, self.interval = out, interval
 
     def say(self, text: str) -> None:
@@ -467,10 +467,24 @@ class Setup:
         self.say("  pocketnode status                      what's connected, and the link")
         self.say(f"  python -c 'import pocketnode as pn; ex = {conn}; "
                  "f = ex.submit(sum, range(10)); print(f.result(), f.placement)'")
-        self.say("  with pn.parallel(): GridSearchCV(..., n_jobs=-1).fit(X, y)   (scikit-learn on Mac and phone)")
+        self.say("  pn.enable(), then GridSearchCV(...).fit(X, y)                  (scikit-learn on Mac and phone)")
         self.say("  %load_ext pocketnode, then a %%phone cell                       (Jupyter)")
         if not self.sim:
             self.say("  pocketnode packages add lightgbm       put another compiled package on the phone")
+        self.agents()
+
+    def agents(self) -> None:
+        """Give the coding agents on this Mac the skill, so they use pocketnode where it helps."""
+        if not self.skill:
+            return
+        from . import agents
+        done = agents.install()
+        if done:
+            self.say("")
+            self.say("Your coding agents now know when and how to use pocketnode (a skill file was added):")
+            for agent, path in done:
+                self.say(f"  {agent}: {path}")
+            self.say("  Remove the folder to undo. `pocketnode setup --no-skill` skips this.")
 
     def run(self) -> int:
         try:
@@ -512,5 +526,5 @@ def _simulator_check() -> Check:
         return Check(False, str(e), "install an iOS simulator runtime in Xcode > Settings > Components")
 
 
-def main(sim: bool = False, yes: bool = False, team: str | None = None) -> int:
-    return Setup(sim=sim, yes=yes, team=team).run()
+def main(sim: bool = False, yes: bool = False, team: str | None = None, skill: bool = True) -> int:
+    return Setup(sim=sim, yes=yes, team=team, skill=skill).run()
