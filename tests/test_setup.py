@@ -464,6 +464,7 @@ def test_skill_command_installs_a_valid_skill(tmp_path, capsys):
     fields = dict(line.split(": ", 1) for line in head.strip().splitlines())
     assert fields["name"] == "pocketnode" == f.parent.name  # the name must match its folder
     assert 0 < len(fields["description"]) <= 1024
+    assert len(f.read_text().splitlines()) < 500  # the size the Agent Skills guidance gives for a SKILL.md body
 
 
 def test_the_skill_goes_to_every_agent_found_and_setup_says_so(tmp_path):

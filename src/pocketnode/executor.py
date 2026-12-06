@@ -558,10 +558,22 @@ class PocketExecutor(Executor):
         futs = [self._submit(fn, a, {}, placement, memo) for a in zip(*iterables)]
         return _result_iter(futs, timeout)
 
+    def total_slots(self) -> int:
+        """How many tasks can run at once: the connected nodes' slots, plus the local workers
+        that have been started and haven't connected yet (they take about a second), so work
+        cut up right after connect() is cut for every core and not for the few that are ready."""
+        nodes = [n for n in list(self.nodes.values()) if n.connected]
+        total = sum(n.effective_slots() for n in nodes)
+        for s in self.sources:
+            if hasattr(s, "procs"):  # local worker processes
+                starting = getattr(s, "n", 0) - sum(1 for n in nodes if n.source is s)
+                total += max(0, starting) * getattr(s, "slots", 1)
+        return max(1, total)
+
     @property
     def _max_workers(self) -> int:
         """Concurrent slots right now (dask reads this to size its thread pool)."""
-        return max(1, sum(n.effective_slots() for n in self.nodes.values()))
+        return self.total_slots()
 
     def create(self, factory: Callable, /, *args, recreate: bool = True, **kwargs) -> "RemoteObject":
         """Build `factory(*args, **kwargs)` on one node and keep it there; returns a handle.

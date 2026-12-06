@@ -912,3 +912,26 @@ def test_pandas_transform_keeps_rows_in_place(ex):
     want2 = df2.groupby("g").transform("sum")
     got2 = df2.pn.groupby("g", executor=ex, npartitions=2).transform("sum")
     assert got2.equals(want2), (got2, want2)
+
+
+def test_current_connects_again_after_the_executor_was_shut_down(monkeypatch):
+    monkeypatch.setattr(pn, "_current", None)
+    with pn.connect(mac_workers=1, phone=False, notes=False) as e:
+        assert pn.current() is e
+    again = pn.current()  # leaving the block shut `e` down; work after it gets a live executor
+    try:
+        assert again is not e
+        assert again.submit(abs, -3).result(timeout=30) == 3
+    finally:
+        again.shutdown(wait=False)
+
+
+def test_work_is_cut_for_every_worker_even_before_they_have_connected():
+    from pocketnode.integrations.pandas import _nparts
+    e = pn.connect(mac_workers=3, phone=False, notes=False)
+    try:
+        assert e.total_slots() == 3 and _nparts(e, None, 1000) == 6  # asked at once, while the workers start
+        assert e.wait_for("mac", 30) and e.submit(abs, -1).result(timeout=30) == 1
+        assert e.total_slots() == 3
+    finally:
+        e.shutdown(wait=False)

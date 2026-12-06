@@ -38,8 +38,7 @@ class PocketBackend(AutoBatchingMixin, ParallelBackendBase):
     def effective_n_jobs(self, n_jobs):
         if n_jobs == 0:
             raise ValueError("n_jobs == 0 in Parallel has no meaning")
-        total = max(1, sum(n.effective_slots() for n in self._ex().nodes.values())
-                    or (__import__("os").cpu_count() or 1))
+        total = self._ex().total_slots()
         if n_jobs is None or n_jobs < 0:
             return max(1, total + 1 + (n_jobs if n_jobs is not None else -1))
         return n_jobs

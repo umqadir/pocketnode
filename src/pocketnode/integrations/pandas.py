@@ -24,8 +24,7 @@ def _ex(executor=None):
 def _nparts(ex, n: int | None, length: int) -> int:
     if n:
         return max(1, min(n, length))
-    slots = sum(nd.effective_slots() for nd in ex.nodes.values()) or 1
-    return max(1, min(length, slots * 2))
+    return max(1, min(length, ex.total_slots() * 2))
 
 
 def _row_chunks(obj, n: int):

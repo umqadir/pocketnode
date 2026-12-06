@@ -111,9 +111,10 @@ def connect(*addresses: str, mac_workers: int | None = None, phone: bool = True,
 
 
 def current() -> "PocketExecutor":
-    """The executor from the last connect(), connecting with defaults if there is none."""
+    """The executor from the last connect(), connecting with defaults if there is none
+    or it has been shut down (as leaving `with pn.connect() as ex:` does)."""
     global _current
-    if _current is None:
+    if _current is None or _current._shutdown:
         connect()
     return _current
 

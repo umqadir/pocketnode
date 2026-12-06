@@ -1,118 +1,220 @@
 # pocketnode
 
-Use your iPhone as a second processor for your Mac. Plug it in and your Python (pandas, scikit-learn, PyTorch, your own functions) runs across both the Mac's cores and the phone's.
+Use a plugged-in iPhone as extra local compute for your Mac: additional CPU cores and a second GPU, from Python.
 
-## Install
+## Quick start
 
-**On your Mac, first.** Install Xcode 26 or later and sign in to it with an Apple ID (Xcode › Settings › Apple Accounts; a free Apple ID works). Then, in the Python environment your code uses:
+If you already deploy apps from Xcode to this iPhone (Xcode 26+ with an Apple ID signed in, phone trusted with Developer Mode on), plug your iPhone in and run:
 
-```
+```bash
 uv pip install git+https://github.com/umqadir/pocketnode
 pocketnode setup
 ```
 
-`pocketnode setup` checks Xcode, shows a checklist of the packages to put on the phone (your environment's data science packages are pre-checked), builds and signs the app, installs it over the cable, tests each package on the phone against your Mac, and gives the coding agents on your Mac a skill file so they use the phone where it helps. The first build takes several minutes. Run it again any time; it picks up where it left off.
+Otherwise, run the same two commands. `pocketnode setup` checks every prerequisite, waits when something needs you, and picks up where it left off if you run it again. On a first-time setup you will do these once:
 
-**On your iPhone, when setup asks.** Setup names each step when it reaches it and waits for you:
+* **On your Mac:** install Xcode 26+ (with the iOS platform) and sign in with an Apple ID (**Xcode › Settings › Apple Accounts**). A free Apple ID works (free profiles expire after 7 days; renew with `pocketnode app install`).
+* **On your iPhone:** plug in over USB and tap **Trust**, turn on Developer Mode (**Settings › Privacy & Security › Developer Mode**), and with a free Apple ID trust your developer profile after the app installs (**Settings › General › VPN & Device Management**).
 
-1. Plug the phone in, unlock it, and tap Trust.
-2. Turn on Developer Mode: Settings › Privacy & Security › Developer Mode. The phone restarts.
-3. With a free Apple ID, trust yourself as a developer once the app is installed: Settings › General › VPN & Device Management.
+Run both commands inside the Python environment your code uses (arm64 Python 3.13–3.15 on Apple silicon), since the phone mirrors that environment's packages. In a `uv` project, use `uv add git+https://github.com/umqadir/pocketnode` and `uv run pocketnode setup`. For a fresh environment, `uv pip install "pocketnode[all] @ git+https://github.com/umqadir/pocketnode"` also installs numpy, pandas, scipy, scikit-learn, Dask, and IPython.
 
-In a uv project, the two commands are `uv add git+https://github.com/umqadir/pocketnode` and `uv run pocketnode setup`. `pocketnode setup --yes` takes the pre-checked packages and downloads what it needs without asking, which is the form for a coding agent to run.
+Setup shows a checklist of the packages to put on the phone. On a first run your environment's data science packages are pre-checked (numpy, pandas, scipy, scikit-learn, statsmodels, pyarrow, polars, duckdb, matplotlib, PyTorch and MLX, whichever of them you have); untick some for a smaller app, or tick more. It then builds and signs the app, installs it over the cable, tests each package on the phone against your Mac, and gives the coding agents on your Mac a skill file. The first build takes several minutes. `pocketnode setup --yes` takes the pre-checked packages without asking, which is the form for a coding agent to run.
 
-| Requirements | |
+<details>
+<summary>Requirements</summary>
+
+| Requirement | Details |
 |---|---|
-| Mac | Apple silicon |
-| Xcode | 26 or later, with the iOS platform. Tested with Xcode 27.1. |
-| iPhone | iOS 26 or later, and a cable. Tested on iOS 27.2. MLX on the GPU needs iOS 26.2. |
-| Python | 3.13, 3.14 or 3.15. The phone app is built with the same version as your Mac environment. |
-| Packages | whatever your environment has. Tested on the phone with numpy 2.5, pandas 3.1, scipy 1.18, scikit-learn 1.9, PyTorch 2.15 and MLX 0.32 on all three Python versions. |
-| Apple ID | free or paid. A free one signs the app for a week at a time; `pocketnode app install` renews it. |
+| Mac | Apple silicon (arm64 Python; not Rosetta) |
+| Xcode | 26 or later with the iOS platform (tested on Xcode 27.1) |
+| iPhone | iOS 26 or later over USB (tested on iOS 27.2; MLX GPU requires iOS 26.2) |
+| Python | 3.13, 3.14, or 3.15 (phone app matches your Mac environment's minor version) |
+| Packages | Whatever your environment has; tested with numpy 2.5, pandas 3.1, scipy 1.18, scikit-learn 1.9, PyTorch 2.15, and MLX 0.32 on all three Python versions |
+| Apple ID | Free or paid |
 
-## Examples
+</details>
 
-Use both devices for scikit-learn, and anything else built on joblib:
+---
+
+## How pocketnode is structured
+
+pocketnode has four parts. The first makes the phone able to run your code, the second is the Python object everything goes through, and the other two sit on top of it:
+
+1. **The iOS worker and package bridge.** An app that turns a plugged-in iPhone into a Python worker with a Metal GPU, over USB or Wi-Fi. Your Mac's own compiled packages (NumPy, pandas, SciPy, scikit-learn, PyTorch, MLX, polars, pyarrow, duckdb and others) are converted and signed for iOS, so the phone runs the same versions as your Mac and there is no second environment to manage.
+2. **`PocketExecutor`, returned by `pn.connect()`.** A `concurrent.futures.Executor` over your Mac's cores and the phone, with one queue behind it. It decides where each task runs, finishes the phone's tasks on the Mac if the phone is unplugged, and adds explicit placement (`ex.on("phone")`), models shared by every task (`ex.pin`), objects that live on the phone (`create`) and generators that stream results back (`stream`).
+3. **Integrations.** Adapters that send standard data science APIs through the executor: joblib and scikit-learn (`pn.enable()`), pandas (`df.pn`, `series.pn`), Dask (`scheduler=ex`) and Jupyter (`%%phone`, `%%pocket`). They all use the same executor, so scheduling, caching and unplug handling are the same in each.
+4. **The `pocketnode` command and the agent skill.** The command builds, signs and tests the phone app and manages the packages on the phone. The skill file tells coding agents (Claude Code, Codex, Cursor, Gemini CLI, Copilot, OpenCode) when the phone helps and which call to use.
+
+---
+
+## `PocketExecutor`: the core Python interface
+
+Everything in pocketnode runs through one object. `pn.connect()` starts the Mac's worker processes, attaches the phone and returns a `PocketExecutor` (the `ex` in `ex = pn.connect()`), much as `sqlite3.connect()` returns a connection. The executor owns the queue, the scheduler, the cache and the links to both devices, and `submit`, `map`, `on`, `pin`, `create` and `stream` are its methods. The integrations in the next section submit work to it for you, and connect by themselves if you haven't, so `pn.enable()` or `df.pn` works with no `pn.connect()` before it. The full reference is [docs/api.md](docs/api.md).
+
+### 1. Pooled execution (`submit` and `map`)
+
+Submit independent functions or map over an iterable. Tasks wait in one queue across your Mac's cores and the phone's cores; the scheduler places each task where it will finish sooner, keeps unsupported tasks (Mac file I/O, subprocesses) on the Mac, and finishes pooled tasks on the Mac if the phone is unplugged.
+
+```python
+import random
+import pocketnode as pn
+
+def max_drawdown(seed):
+    rng = random.Random(seed)
+    pos = peak = 0
+    for _ in range(400_000):
+        pos += 1 if rng.random() < 0.5 else -1
+        peak = max(peak, pos)
+    return peak
+
+with pn.connect() as ex:
+    peaks = list(ex.map(max_drawdown, range(96)))
+
+    fut = ex.submit(max_drawdown, 0)
+    val = fut.result()
+    print(fut.placement)   # where the task ran, and why
+```
+
+Lambdas, closures, and notebook-defined functions all work.
+
+### 2. Explicit placement (`ex.on("phone")`, `ex.on("mac")`)
+
+Override automatic placement to send a long CPU or GPU step straight to the phone while your Mac stays free for other work:
+
+```python
+import pocketnode as pn
+
+with pn.connect() as ex:
+    # Returns immediately; training runs on the phone while your Mac keeps working
+    training = ex.on("phone").submit(train_model, X_train, y_train)
+    report = build_local_report(df)
+    model = training.result()
+```
+
+You can also scope placement to a function (`@pn.runs_on("mac")`) or a block (`with pn.placement("phone"):`). Automatic placement never fails for where a task can run: a task the phone can't run goes to the Mac. Forced placement raises `PlacementError` instead (for example when a compiled package the task needs isn't on the phone yet).
+
+### 3. Shared models, persistent GPU objects, and streaming
+
+Model weights and large arrays are cached on the phone by content so they only cross the cable once. On top of that, `PocketExecutor` provides three primitives for stateful or long-running work:
+
+* **Pin a shared read-only model (`ex.pin`):** keeps one loaded copy in memory on each device across tasks (PyTorch models re-pin automatically if weights change):
+
+  ```python
+  ex.pin(model)
+  preds = list(ex.map(lambda batch: model(batch), batches))
+  ex.unpin(model)
+  ```
+
+* **Keep a stateful object on the phone (`ex.on("phone").create`):** builds an instance on the phone and keeps its state (such as a model on `"mps"`) alive between method calls. Method calls return futures and run in order; if the app restarts, the next call rebuilds the object from the original arguments:
+
+  ```python
+  import torch
+  import pocketnode as pn
+
+  class InferenceServer:
+      def __init__(self, model):
+          self.model = model.to("mps").eval()
+
+      def predict(self, x):
+          with torch.no_grad():
+              return self.model(x.to("mps")).cpu()
+
+  with pn.connect() as ex:
+      server = ex.on("phone").create(InferenceServer, model)
+      preds = server.predict(batch).result()
+      server.close()
+  ```
+
+* **Stream results from a generator (`.stream`):** yields items (tokens, per-epoch metrics) back to your Mac as the phone produces them. Breaking out of the loop stops the generator on the phone:
+
+  ```python
+  for token in chat.generate.stream(prompt):
+      print(token, end="")
+
+  for metrics in ex.on("phone").stream(train, config):
+      log(metrics)
+  ```
+
+---
+
+## Integrations built on `PocketExecutor`
+
+Each integration sends a standard API through the executor, so existing code changes by a line:
+
+| Library | How you use it | What it routes through `PocketExecutor` |
+|---|---|---|
+| scikit-learn / joblib | `pn.enable()` or `with pn.parallel():` | Any `n_jobs` call (grid search, cross-validation, ensembles, `joblib.Parallel`) |
+| pandas | `df.pn` / `series.pn` | `groupby().apply/agg/transform`, `apply`, `map`, `map_partitions` |
+| PyTorch / MLX | Standard `"mps"` or `mlx` code inside tasks | Runs on both the Mac's GPU and the phone's GPU |
+| Dask | `dask.compute(graph, scheduler=ex)` | Every task in a Dask graph |
+| Jupyter | `%load_ext pocketnode`, then `%%phone` or `%%pocket` | Ships free variables to the executor and writes assigned names back |
+
+### scikit-learn and joblib
+
+`pn.enable()` makes the executor joblib's backend. A call with `n_jobs` unset or `-1` uses every core of both devices, and a positive `n_jobs` caps it. `pn.disable()` restores joblib's default, and `with pn.parallel():` applies it to one block:
 
 ```python
 import pocketnode as pn
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GridSearchCV
 
-pn.enable()                                    # calls that take n_jobs now use the Mac's cores and the phone's
-search = GridSearchCV(RandomForestClassifier(), param_grid, cv=5)
+pn.enable()
+
+grid = {"n_estimators": [100, 300, 500], "max_depth": [10, 20, None]}
+search = GridSearchCV(RandomForestClassifier(random_state=0), grid, cv=5)
 search.fit(X_train, y_train)
 ```
 
-Run your own functions across both devices, or send one long step to the phone while the Mac does something else:
+### pandas
+
+Importing `pocketnode` registers `.pn` on DataFrames and Series. Group-wise calls never split a group across workers, and outputs preserve pandas' index and ordering:
 
 ```python
-ex = pn.connect()                              # a standard concurrent.futures executor over Mac and phone cores
-peaks = list(ex.map(monte_carlo_walk, range(96)))
-
-job = ex.on("phone").submit(train_model, X_train, y_train)   # returns at once
-report = build_report(df)                      # runs on the Mac meanwhile
-model = job.result()
+df["address"] = df["address"].pn.map(clean_address)
+features = transactions.pn.groupby("customer").apply(customer_features)
+summary = transactions.pn.map_partitions(summarize_chunk)
 ```
 
-Keep a PyTorch model loaded on the phone's GPU:
+### PyTorch and MLX on both GPUs
+
+Code that checks `torch.backends.mps.is_available()` picks up the phone's GPU automatically:
 
 ```python
-class Server:
-    def __init__(self, model):
-        self.model = model.to("mps").eval()
+def train_trial(config):
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    ...
 
-    def predict(self, x):
-        with torch.no_grad():
-            return self.model(x.to("mps")).cpu()
-
-server = ex.on("phone").create(Server, model)  # the weights cross the cable once and stay on the phone
-preds = server.predict(batch).result()
+with pn.connect() as ex:
+    results = list(ex.map(train_trial, configs))   # runs across both GPUs
 ```
 
-With a coding agent (Claude Code, Codex, Cursor, Gemini CLI, Copilot, OpenCode), ask for what you want, for example "speed up this grid search with pocketnode". The skill tells it which jobs gain from the phone, which don't, and which call to use.
+MLX code runs on either GPU the same way. Setup puts PyTorch and MLX on the phone when your environment has them (they are pre-checked in its package list).
 
-## What it does
+### Dask and Jupyter
 
-**Ways to give it work.** Use the one that matches the code you already have:
+* **Dask:** pass an executor directly: `dask.compute(graph, scheduler=ex)`.
+* **Jupyter:** load `%load_ext pocketnode`, then start a cell with `%%phone` (always run on the phone) or `%%pocket` (automatic placement across Mac and phone).
 
-| Your code | With pocketnode |
-|---|---|
-| scikit-learn or joblib with `n_jobs` (grid search, cross-validation, forests) | `pn.enable()` once at the top; nothing else changes |
-| pandas `groupby().apply(f)`, `map(f)`, `apply(f, axis=1)` | the same call on `df.pn` |
-| a loop that calls your own function | `ex = pn.connect()`, then `ex.map(f, items)` or `ex.submit(f, x)`. `ex` is a standard `concurrent.futures` executor. |
-| a Dask graph | `dask.compute(graph, scheduler=ex)` |
-| a Jupyter cell | `%%phone` as its first line |
-
-**What the phone runs.**
-
-- **Your packages.** The phone runs the same builds installed on your Mac, so there is no second environment to keep in sync: numpy, pandas, scipy, scikit-learn, PyTorch, MLX, polars, pyarrow, duckdb, matplotlib, and any pure-Python package. Others get added the first time your code needs them.
-- **Its CPU and GPU.** All six CPU cores, the GPU through PyTorch (`"mps"`) and MLX, and about 6 GB of memory.
-- **Models and state.** Weights cross the cable once and stay cached on the phone. Pin a model so every task reuses the loaded copy, keep an object on the phone between calls, and stream results back as they're produced.
-
-**What it handles for you.**
-
-- **Where each task runs.** Tasks wait in one queue and go to whichever device will finish them sooner. Tasks the phone can't run stay on the Mac.
-- **The phone going away.** Unplug it, lock it or let it get hot, and its work finishes on the Mac.
-- **Correctness.** Each package on the phone is compared with the Mac's when the app is installed.
-- **The connection.** A USB cable, or Wi-Fi if you turn it on. Code and data stay between your Mac and your phone.
+---
 
 ## Benchmarks
 
-Measured on an iPhone 18 Pro beside an M4 MacBook Air, both idle:
+Measured with an iPhone 18 Pro beside an M4 MacBook Air over USB, both idle (scripts in `benchmarks/`):
 
-| | iPhone 18 Pro | M4 MacBook Air |
+### Single-device: iPhone 18 Pro vs. M4 MacBook Air
+
+| Benchmark | iPhone 18 Pro | M4 MacBook Air |
 |---|---|---|
-| Pure Python, one core | 34 to 38 million loop iterations a second | 33 to 34 million |
-| NumPy matrix multiply, float32 | 1,900 to 2,100 GFLOPS | 1,700 GFLOPS |
-| NumPy matrix multiply, float64 | 490 to 520 GFLOPS | 440 GFLOPS |
-| MLX half-precision matrix multiply, GPU | 6 to 10 TFLOPS | 2 to 3 TFLOPS |
-| PyTorch small CNN, batch of 64, GPU | 20 ms a training step | 13 ms |
-| PyTorch small CNN, batch of 64, CPU | 71 ms a training step | 114 ms |
+| Pure Python, one core | 34 to 38M iter/s | 33 to 34M iter/s |
+| NumPy matmul, float32 | 1,900 to 2,100 GFLOPS | 1,700 GFLOPS |
+| NumPy matmul, float64 | 490 to 520 GFLOPS | 440 GFLOPS |
+| MLX fp16 matmul, GPU | 6 to 10 TFLOPS | 2 to 3 TFLOPS |
+| PyTorch small CNN (batch 64), CPU | 71 ms / step | 114 ms / step |
+| PyTorch small CNN (batch 64), GPU | 20 ms / step | 13 ms / step |
 
-The same jobs on the Mac's ten cores alone, and split between them and the phone's six:
+### Pooled multi-core: Mac alone (10 cores) vs. Mac + phone (+6 cores)
 
-| Job | Mac alone | Mac and phone |
+| Job | Mac alone | Mac + phone |
 |---|---|---|
 | Grid search, 60 random-forest fits | 27 s | 21 to 23 s |
 | Fuzzy-match 6,000 names | 4.8 s | 3.3 to 4.1 s |
@@ -120,167 +222,53 @@ The same jobs on the Mac's ten cores alone, and split between them and the phone
 | Monte Carlo, 96 random walks | 0.31 s | 0.24 s |
 | pandas group-apply, 6 million rows | 4.4 s | 4.4 to 5.2 s |
 
-A job made of many separate CPU-bound tasks finishes 20 to 40% sooner with the phone. A pandas job that is mostly moving one large table gains nothing, and the scheduler keeps most of it on the Mac. After ten minutes of continuous full load the phone runs at about two thirds of its starting speed. The scripts are in `benchmarks/`.
+Jobs made of many independent CPU-bound tasks finish 20 to 40% sooner with the phone. The pandas row is a job that is mostly moving one large table: the scheduler keeps most of it on the Mac, and the phone adds nothing. Running one long step on the phone leaves the Mac free, and for MLX half-precision work and PyTorch on the CPU the phone is also the faster of the two. After ten minutes of continuous full load the phone runs at about two thirds of its starting speed.
 
-## Usage
+---
 
-Connect once and submit work:
+## How the iOS worker and package bridge work
 
-```python
-import pocketnode as pn
+* **Compiled packages without a second environment.** Your Mac's compiled wheels are retagged for iOS, shimmed where macOS/iOS symbols differ, and signed with your developer certificate, so the phone matches your Mac's exact package versions. Pure-Python packages import from the Mac on demand. `pocketnode setup` builds the packages you tick in its checklist into the app. A compiled package you left out is added to the running app in the background the first time a pooled task needs it, with no rebuild or restart (`duckdb` takes about 10 s), or you can manage the set yourself:
+  ```bash
+  pocketnode packages              # installed and available packages
+  pocketnode packages add lightgbm
+  pocketnode packages select       # the checklist again
+  ```
+  Packages that depend on frameworks absent from iOS are listed by `pocketnode packages`, and tasks needing them stay on the Mac.
+* **Subinterpreters and threads.** iOS forbids child processes, so pure-Python tasks run across one subinterpreter per core (Python 3.13+ per-interpreter GIL). Native libraries (NumPy, scikit-learn, PyTorch) release the GIL and run on threads.
+* **Adaptive scheduling.** Tasks share one queue across Mac and phone cores. The scheduler estimates compute time plus cable transfer time from observed runs (remembered across sessions), so compute-heavy tasks spread out while memory-bound single-table operations stay on the Mac.
+* **Content-addressed caching.** Arrays, DataFrames, and model weights ship as raw buffers and cache on the phone by content, so a dataset reused across 200 fits crosses the cable once. Objects ≥ 8 MB persist on the phone's disk (up to 20% of free space, capped at 50 GB, LRU-evicted) across restarts. Inputs ≥ 1 MB are shared read-only across tasks; a function that mutates an input gets its own copy automatically.
+* **Transport.** USB is auto-discovered (~1 ms round trip, ~34 MB/s over a USB 2 cable) and locked to your Mac via a pairing token baked into your app build. Wi-Fi is optional via `pocketnode app install --wifi` and `pn.connect("phone-address:7151")` (~20 ms round trip). Multiple notebooks, scripts, and `pocketnode status` can share the phone concurrently.
+* **Correctness and failure handling.**
+  * Every installed package is checked against your Mac's outputs during `pocketnode setup` and `pocketnode app install`.
+  * Unplugging or locking the phone, the app going to the background, or the phone getting hot never loses pooled work: unfinished tasks finish on the Mac.
+  * Under automatic placement, a task that raises on the phone is run again on the Mac before the exception reaches you, so a platform difference never shows up as an error.
+  * Tasks that access Mac-local files, spawn subprocesses, or need unsupported libraries stay on the Mac.
+  * A `create` object or a stream lives on one node and raises `NodeLost` if that node disconnects. The object is rebuilt from its original arguments on the next call.
 
-ex = pn.connect()                       # Mac cores + the phone
-fut = ex.submit(fit_model, X, y)        # lambdas, closures and notebook functions all work
-fut.result()
-fut.placement                           # where it ran, and why
+For full architectural details and wire protocol notes, see [docs/architecture.md](docs/architecture.md).
+
+---
+
+## The command line and coding agents
+
+```bash
+pocketnode setup        # first run: checks, package checklist, build, install, full check, agent skill
+pocketnode check        # test every feature against the phone
+pocketnode status       # connected nodes and link info
+pocketnode bench        # measure link and phone throughput
+pocketnode app install  # rebuild and reinstall (also renews a free Apple ID's 7-day signature)
+pocketnode skill        # install/update the agent skill
 ```
 
-**Slow `.map` over a column.** Cleaning two million addresses with a Python function:
+`pocketnode setup` installs an [Agent Skills](https://agentskills.io) file into each coding agent it finds on your Mac (Claude Code, Codex / `~/.agents/skills`, Cursor, Gemini CLI, GitHub Copilot, and OpenCode). Use `pocketnode skill --dir .claude/skills` to target a single project, `pocketnode setup --no-skill` to skip it, or `npx skills add umqadir/pocketnode` without installing pocketnode. See [docs/cli.md](docs/cli.md) for all subcommands and flags.
 
-```python
-df["address"] = df["address"].pn.map(clean_address)
-```
+## Documentation
 
-**Features per customer.** Any `groupby().apply()`; groups are never split.
-
-```python
-features = transactions.pn.groupby("customer").apply(customer_features)
-```
-
-**One model per store.**
-
-```python
-coefficients = sales.pn.groupby("store").apply(fit_store)
-```
-
-**Cross-validation and grid search.** Anything in scikit-learn that takes `n_jobs`, and anything else built on joblib. `pn.enable()` once at the top is enough: calls that leave `n_jobs` unset then use every core of both devices. `pn.disable()` undoes it.
-
-```python
-pn.enable()
-scores = cross_val_score(model, X, y, cv=10)
-forest = RandomForestClassifier(n_estimators=500).fit(X, y)
-```
-
-To limit it to one block, use `with pn.parallel():` around the calls.
-
-**Your own loop.** Fuzzy-matching names or bootstrapping a statistic:
-
-```python
-matches = list(ex.map(best_match, names))
-```
-
-**Load a model once.** A model's weights are cached on the phone by content, so they cross the cable the first time a task uses them and not again. `ex.pin(model)` also keeps the model loaded on each device, and every task that uses it gets that copy.
-
-```python
-ex.pin(model)
-preds = list(ex.map(lambda batch: model(batch), batches))
-ex.unpin(model)
-```
-
-Tasks share the pinned copy and shouldn't modify it. After changing the model on the Mac, pin it again. PyTorch models re-pin themselves when their weights change.
-
-**Keep a model on the phone's GPU.** `ex.on("phone").create(...)` builds an object on the phone and keeps it there, state included. Each method call returns a future, and calls on one object run in order. If the app restarts, the next call rebuilds the object from the same arguments.
-
-```python
-class Server:
-    def __init__(self, model):
-        self.model = model.to("mps").eval()
-
-    def predict(self, x):
-        with torch.no_grad():
-            return self.model(x.to("mps")).cpu()
-
-server = ex.on("phone").create(Server, model)   # the weights cross the cable once
-y = server.predict(x).result()
-server.close()
-```
-
-**Stream results.** `.stream(...)` runs a generator on the phone and yields each item on the Mac as it's produced: tokens from a model, or metrics after each epoch. Break out of the loop and the generator stops on the phone.
-
-```python
-for token in chat.generate.stream(prompt):       # a method of a kept object that yields
-    print(token, end="")
-for metrics in ex.on("phone").stream(train, config):
-    log(metrics)
-```
-
-**Training on the phone's GPU.** Code that checks for `"mps"` picks up the phone's GPU too.
-
-```python
-def train(config):
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
-    ...
-
-results = list(ex.map(train, configs))  # trials run on both GPUs
-```
-
-**MLX.** The same `mlx` code runs on either GPU.
-
-**Dask.** `dask.compute(graph, scheduler=ex)`.
-
-**Jupyter.** `%load_ext pocketnode`, then start a cell with `%%phone`. Variables the cell reads go to the phone, and ones it assigns come back.
-
-Manual placement: `ex.on("phone").submit(...)`, `@pn.runs_on("mac")`, or `with pn.placement("phone"):`.
-
-## Correctness
-
-- **Packages are tested when they're installed.** `pocketnode setup` and every `pocketnode app install` run numpy, pandas, scipy, scikit-learn, pyarrow, polars, PyTorch and MLX on the phone and compare the answers with the Mac's. Nothing is run twice while your code runs. If a package fails, the output names the command that takes it off the phone, and work that needs it runs on the Mac.
-- **Errors are confirmed.** Exceptions on the phone are re-run on the Mac before you see them.
-- **Unsupported tasks stay on the Mac.** Tasks that read files on your Mac or start processes run locally, along with anything needing a library the phone can't load.
-- **Disconnects don't drop work.** Unplug the phone, lock it, or let it get hot and its work finishes on the Mac.
-- **Forced placement fails loudly.** `ex.on("phone")` raises `PlacementError` if the phone can't run the task.
-- **Kept objects and streams run in one place.** They aren't moved. If the phone goes away their calls raise `NodeLost`, and the next call rebuilds the object.
-
-## How it works
-
-**The app.** `pocketnode setup` puts a small Python app on the phone. Open it and leave it up: it prints a status line on a black screen and keeps the phone awake while in front.
-
-**The cable.** `pn.connect()` finds the phone over USB on its own. Round trips take about a millisecond, and a USB 2 cable moves 34 MB a second. A pairing token built into your copy of the app keeps other Macs out.
-
-**Wi-Fi.** `pocketnode app install --wifi` lets the Mac reach the phone on your local network via `pn.connect("phone-address:7151")`. Round trips take about 20 ms, so use the cable when you can.
-
-**Backgrounding.** Switch to another app and the phone keeps computing, slower, until you come back. If iOS pauses the app (for example, when the phone locks), unfinished work moves to the Mac and the phone picks up again when you return.
-
-**Cable pulled or thermal throttling.** Pull the cable and the phone's tasks finish on the Mac. When the phone reports it's getting hot, it gets less work.
-
-**Caching.** Arrays, DataFrames and PyTorch weights ship as raw buffers and cache on the phone by content, so an `X` used across 200 fits crosses the cable once. Anything 8 MB or larger is also kept on the phone's disk, so model weights and big tables survive an app restart. On an iPhone 18 Pro a 98 MB PyTorch model crossed in 3.5 s with its first task, and each task after that sent 50 KB. The disk cache uses up to a fifth of the phone's free space, capped at 50 GB, and drops the least recently used first. Tasks read an input of 1 MB or more straight from that one cached copy. A task that changes such an input in place is given a copy of its own, and so is every later task of that function.
-
-**Scheduling.** Tasks wait in one queue, and each Mac core and each phone core takes the next one when it's free. The phone leaves a task for the Mac when it would finish sooner there, judged from how long that function's earlier tasks took on each device and the time to send its data over the link. A function that hasn't run on the phone yet is judged from its time on the Mac and how the phone has compared with the Mac on other functions, which pocketnode remembers between sessions along with the cable's speed. Nothing is run only to be timed. Memory-bound operations like filtering or merging one large table stay on the Mac. Compute-heavy work spreads out.
-
-**Subinterpreters and threads.** iOS blocks child processes, so pure-Python tasks run in one subinterpreter per core, each with its own GIL. NumPy, scikit-learn and PyTorch release the GIL and run on threads.
-
-**Packages.** Your Mac's compiled packages are converted for iOS and signed with your developer certificate, which is why the phone has your exact versions and can add new packages while running.
-
-**Multiple clients.** Notebooks, scripts, and `pocketnode status` can share the phone at the same time.
-
-## Packages
-
-`pocketnode setup` shows a checklist of the compiled packages in your environment and builds the ticked ones into the app. On a first run the data science packages are pre-checked: numpy, pandas, scipy, scikit-learn, statsmodels, pyarrow, polars, duckdb, matplotlib, PyTorch and MLX, whichever of them your environment has. Untick some for a smaller app, or tick more.
-
-Pure-Python packages need no setup; the phone imports them from your Mac as needed.
-
-A compiled package that isn't on the phone is added while the app is running, without a rebuild or restart. The first time a task needs one, that task runs on the Mac while the package goes to the phone in the background, and later tasks use the phone. duckdb takes about ten seconds.
-
-```
-pocketnode packages              # what's on the phone, and what can be
-pocketnode packages add lightgbm
-pocketnode packages select       # the checklist again
-```
-
-A few packages depend on libraries iOS doesn't have. `pocketnode packages` lists them, and tasks needing them run on the Mac.
-
-## Commands
-
-```
-pocketnode setup        first run: checks, package checklist, build, install, full check, agent skill
-pocketnode check        run every feature against the phone, pass or fail per item
-pocketnode status       what's connected
-pocketnode bench        speed of the link and of the phone
-pocketnode app install  rebuild and reinstall (renews a free Apple ID's week)
-pocketnode skill        give coding agents the pocketnode skill
-```
-
-**Coding agents.** `pocketnode setup` copies a skill file (the [Agent Skills](https://agentskills.io) format) into the skills folder of each agent it finds on your Mac: Claude Code, Codex and other agents that read `~/.agents/skills`, Cursor, Gemini CLI, GitHub Copilot and OpenCode. The skill tells an agent which jobs gain from the phone and which don't, and which call to use for each. `pocketnode skill` does that step by itself, `pocketnode skill --dir .claude/skills` puts it in one project, and `pocketnode setup --no-skill` leaves it out. `npx skills add umqadir/pocketnode` installs the same file without pocketnode. Updating the app (`pocketnode app install`) updates the copies.
+* [API reference](docs/api.md): `pn.connect`, `PocketExecutor`, `RemoteObject`, `RemoteStream`, integrations, and exceptions
+* [Command reference](docs/cli.md): all `pocketnode` commands, flags, and local config paths
+* [Architecture](docs/architecture.md): wire protocol, wheel conversion, Metal shaders, subinterpreters, caching, and scheduling
+* [Research notes](RESEARCH-NOTES.md): design log and raw device measurements
 
 ## Troubleshooting
 
@@ -289,30 +277,28 @@ pocketnode skill        give coding agents the pocketnode skill
 
 - **"sign in to Xcode"**: Xcode › Settings › Apple Accounts › Sign In. A free Apple ID works.
 - **"Xcode has your Apple ID but hasn't loaded its team yet"**: open Xcode › Settings › Apple Accounts and click the account once.
-- **"several Apple development teams are available"**: `pocketnode setup --team TEAMID`. The message lists them.
-- **Developer Mode is off**: Settings › Privacy & Security › Developer Mode, restart, confirm with your passcode. If the menu isn't there, connect the phone to the Mac and open Xcode once.
+- **"several Apple development teams are available"**: `pocketnode setup --team TEAMID` (the message lists them).
+- **Developer Mode is off**: Settings › Privacy & Security › Developer Mode, restart, confirm with your passcode. If the menu isn't there, plug the phone into the Mac and open Xcode once.
 - **The app won't open, or "profile has not been explicitly trusted"**: Settings › General › VPN & Device Management › your Apple ID › Trust, then open the pocketnode app.
 - **"the phone app's signing has expired"**: a free Apple ID signs for seven days. Run `pocketnode app install`.
-- **"phone attached, app not answering"**: unlock the phone. pocketnode starts the app itself.
-- **"the app on ... was built from a different version of pocketnode"**: you updated pocketnode. Run `pocketnode app install`.
-- **"the bundle identifier ... is taken"**: pick your own with `--bundle-id com.yourname.pocketnode`.
+- **"phone attached, app not answering"**: unlock the phone; pocketnode starts the app itself.
+- **"the app on ... was built from a different version of pocketnode"**: run `pocketnode app install`.
+- **"the bundle identifier ... is taken"**: pass `--bundle-id com.yourname.pocketnode`.
 - **"no iOS GPU shaders"**: `xcodebuild -downloadComponent MetalToolchain`, then `pocketnode app install`.
-- **"Python 3.x" at the first setup step**: pocketnode needs Python 3.13 or later. Create an environment on one (`uv venv --python 3.13`) and install pocketnode there.
-- **A task seems stuck**: `ex.stacks("phone")` shows what the phone is doing.
+- **"Python 3.x" at the first setup step**: pocketnode requires Python 3.13+. Create an environment (`uv venv --python 3.13`) and install there.
+- **A task seems stuck**: `ex.stacks("phone")` prints stack traces from the phone.
 
 </details>
 
 ## Development
 
-To work on pocketnode itself:
-
-```
+```bash
 uv sync
 uv venv --python .venv/bin/python .phone-sim
 uv pip install --python .phone-sim/bin/python cloudpickle "numpy==$(uv run python -c 'import numpy; print(numpy.__version__)')"
 uv run pytest
 ```
 
-Tests run against a local stand-in for the phone, so you don't need a phone or Apple ID. [RESEARCH-NOTES.md](RESEARCH-NOTES.md) has the design details and measurements.
+Tests run against a local phone stand-in, so no physical iPhone or Apple ID is required.
 
 MIT licensed.
