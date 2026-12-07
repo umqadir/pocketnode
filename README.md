@@ -4,25 +4,21 @@ Use a plugged-in iPhone as extra local compute for your Mac: additional CPU core
 
 ## Quick start
 
-1. **Sign in to Xcode** (**Xcode › Settings › Apple Accounts**). Free Apple IDs work—profiles expire every 7 days and renew with `pocketnode app install`.
-2. **Prep your iPhone:** plug it in over USB, tap **Trust**, and turn on **Settings › Privacy & Security › Developer Mode**.
-3. **Install** in the Python environment your code uses (the phone mirrors its packages):
+If you already deploy apps from Xcode to this iPhone (Xcode 26+, Apple ID signed in, Developer Mode on), plug it in and run in your Python environment:
 
-   ```bash
-   uv pip install pocketnode
-   ```
+```bash
+uv pip install pocketnode
+pocketnode setup
+```
 
-   Use `uv add pocketnode` inside a `uv` project, or `uv pip install "pocketnode[all]"` in a fresh env to include NumPy, pandas, SciPy, scikit-learn, Dask, and IPython.
-4. **Run setup:**
+*(In a `uv` project: `uv add pocketnode` and `uv run pocketnode setup`. Fresh env: `uv pip install "pocketnode[all]"` adds NumPy, pandas, SciPy, scikit-learn, Dask, and IPython. Pass `--yes` to skip prompts.)*
 
-   ```bash
-   pocketnode setup
-   ```
+Otherwise:
 
-   *(Or `uv run pocketnode setup`; pass `--yes` to skip prompts for coding agents.)*
-
-   Pick the packages to bundle (installed data-science packages are pre-checked). Setup builds and installs the app (several minutes on first run), verifies each package on-device, and adds the agent skill file. If anything is missing, it pauses and picks up where it left off on re-run.
-5. **Trust your developer profile** *(free Apple IDs only)*: on your iPhone, go to **Settings › General › VPN & Device Management** and trust the installed profile.
+1. **Mac:** Install Xcode 26+ (with the iOS platform) and sign in at **Xcode › Settings › Apple Accounts** (free Apple IDs work; renew 7-day profiles with `pocketnode app install`).
+2. **iPhone:** Plug in over USB, tap **Trust**, and turn on **Settings › Privacy & Security › Developer Mode**.
+3. **Install & run setup:** Run the two commands above in the Python environment your code uses (the phone mirrors its packages). Pick which packages to bundle (installed data-science packages are pre-checked); setup builds and installs the app (several minutes on first run), verifies each package on-device, and adds the agent skill file. If anything is missing, it pauses and resumes on re-run.
+4. **Trust your profile** *(free Apple IDs only)*: after install, go to **Settings › General › VPN & Device Management** on your iPhone and trust your developer profile.
 
 <details>
 <summary>Requirements</summary>
