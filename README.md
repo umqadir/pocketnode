@@ -4,21 +4,25 @@ Use a plugged-in iPhone as extra local compute for your Mac: additional CPU core
 
 ## Quick start
 
-If you already deploy apps from Xcode to this iPhone (Xcode 26+ with an Apple ID signed in, phone trusted with Developer Mode on), plug your iPhone in and run:
+1. **Sign in to Xcode** (**Xcode › Settings › Apple Accounts**). Free Apple IDs work—profiles expire every 7 days and renew with `pocketnode app install`.
+2. **Prep your iPhone:** plug it in over USB, tap **Trust**, and turn on **Settings › Privacy & Security › Developer Mode**.
+3. **Install** in the Python environment your code uses (the phone mirrors its packages):
 
-```bash
-uv pip install pocketnode
-pocketnode setup
-```
+   ```bash
+   uv pip install pocketnode
+   ```
 
-Otherwise, run the same two commands. `pocketnode setup` checks every prerequisite, waits when something needs you, and picks up where it left off if you run it again. On a first-time setup you will do these once:
+   Use `uv add pocketnode` inside a `uv` project, or `uv pip install "pocketnode[all]"` in a fresh env to include NumPy, pandas, SciPy, scikit-learn, Dask, and IPython.
+4. **Run setup:**
 
-* **On your Mac:** install Xcode 26+ (with the iOS platform) and sign in with an Apple ID (**Xcode › Settings › Apple Accounts**). A free Apple ID works (free profiles expire after 7 days; renew with `pocketnode app install`).
-* **On your iPhone:** plug in over USB and tap **Trust**, turn on Developer Mode (**Settings › Privacy & Security › Developer Mode**), and with a free Apple ID trust your developer profile after the app installs (**Settings › General › VPN & Device Management**).
+   ```bash
+   pocketnode setup
+   ```
 
-Run both commands inside the Python environment your code uses (arm64 Python 3.13–3.15 on Apple silicon), since the phone mirrors that environment's packages. In a `uv` project, use `uv add pocketnode` and `uv run pocketnode setup`. For a fresh environment, `uv pip install "pocketnode[all]"` also installs numpy, pandas, scipy, scikit-learn, Dask, and IPython.
+   *(Or `uv run pocketnode setup`; pass `--yes` to skip prompts for coding agents.)*
 
-Setup shows a checklist of the packages to put on the phone. On a first run your environment's data science packages are pre-checked (numpy, pandas, scipy, scikit-learn, statsmodels, pyarrow, polars, duckdb, matplotlib, PyTorch and MLX, whichever of them you have); untick some for a smaller app, or tick more. It then builds and signs the app, installs it over the cable, tests each package on the phone against your Mac, and gives the coding agents on your Mac a skill file. The first build takes several minutes. `pocketnode setup --yes` takes the pre-checked packages without asking, which is the form for a coding agent to run.
+   Pick the packages to bundle (installed data-science packages are pre-checked). Setup builds and installs the app (several minutes on first run), verifies each package on-device, and adds the agent skill file. If anything is missing, it pauses and picks up where it left off on re-run.
+5. **Trust your developer profile** *(free Apple IDs only)*: on your iPhone, go to **Settings › General › VPN & Device Management** and trust the installed profile.
 
 <details>
 <summary>Requirements</summary>
